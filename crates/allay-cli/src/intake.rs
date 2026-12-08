@@ -1,0 +1,171 @@
+//! What `receive` and the service share: taking connections and announcing.
+
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use allay_core::{Offer, Request, beacon, receive_request};
+use allay_net::{Advertisement, Connection, Fingerprint, Listener, Purpose};
+use tokio::net::TcpStream;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::time::sleep;
+use tokio_rustls::server::TlsStream;
+
+use crate::discover;
+use crate::local::Local;
+use crate::progress::{count, size};
+
+/// How long `--visible` lets unpaired devices make offers.
+pub const VISIBLE_FOR: Duration = Duration::from_secs(10 * 60);
+/// How long the files of an interrupted transfer are kept.
+pub const KEEP_PARTIAL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// Connections being set up or waiting their turn.
+const MAX_WAITING: usize = 8;
+/// Of those being set up, how many one address may hold.
+const MAX_PER_ADDRESS: u8 = 3;
+
+/// A request waiting its turn.
+pub struct Waiting {
+    pub address: SocketAddr,
+    pub peer: Fingerprint,
+    pub request: Request<TlsStream<TcpStream>>,
+    /// Frees a place for another connection when dropped.
+    pub _place: OwnedSemaphorePermit,
+}
+
+pub enum Arrival {
+    Offer(Box<Waiting>),
+    Pairing(SocketAddr, Box<Connection<TlsStream<TcpStream>>>),
+}
+
+/// Counts the connections each address is setting up.
+#[derive(Clone, Default)]
+struct Setups(Arc<Mutex<HashMap<IpAddr, u8>>>);
+
+struct Setup(Setups, IpAddr);
+
+impl Setups {
+    fn begin(&self, from: IpAddr) -> Option<Setup> {
+        let mut counts = self.0.lock().ok()?;
+        let count = counts.entry(from).or_default();
+        (*count < MAX_PER_ADDRESS).then(|| {
+            *count += 1;
+            Setup(self.clone(), from)
+        })
+    }
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        let Ok(mut counts) = self.0.0.lock() else {
+            return;
+        };
+        if let Some(count) = counts.get_mut(&self.1) {
+            *count -= 1;
+            if *count == 0 {
+                counts.remove(&self.1);
+            }
+        }
+    }
+}
+
+/// Sets connections up concurrently, so that an idle one holds nobody up.
+pub fn listen(listener: Listener) -> mpsc::Receiver<Arrival> {
+    let (arrivals, receiver) = mpsc::channel(MAX_WAITING);
+    let places = Arc::new(Semaphore::new(MAX_WAITING));
+    let setups = Setups::default();
+    tokio::spawn(async move {
+        loop {
+            let pending = match listener.accept().await {
+                Ok(pending) => pending,
+                Err(error) => {
+                    eprintln!("cannot accept a connection: {error}");
+                    sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
+            };
+            let address = pending.address();
+            // With no place left, the connection is dropped.
+            let Some(setup) = setups.begin(address.ip()) else {
+                continue;
+            };
+            let Ok(place) = Arc::clone(&places).try_acquire_owned() else {
+                continue;
+            };
+            let arrivals = arrivals.clone();
+            tokio::spawn(async move {
+                let connection = match pending.handshake().await {
+                    Ok(connection) => connection,
+                    Err(error) => return eprintln!("{address}: {error}"),
+                };
+                if connection.purpose == Purpose::Pairing {
+                    let _ = arrivals
+                        .send(Arrival::Pairing(address, Box::new(connection)))
+                        .await;
+                    return;
+                }
+                match receive_request(connection.stream).await {
+                    Ok(request) => {
+                        drop(setup);
+                        let waiting = Waiting {
+                            address,
+                            peer: connection.peer,
+                            request,
+                            _place: place,
+                        };
+                        let _ = arrivals.send(Arrival::Offer(Box::new(waiting))).await;
+                    }
+                    Err(error) => eprintln!("{address}: {error}"),
+                }
+            });
+        }
+    });
+    receiver
+}
+
+pub fn announcement(local: &Local, visible: bool) -> std::io::Result<Vec<(String, String)>> {
+    let devices = local.store.devices()?;
+    let shown = visible.then(|| (local.name.as_str(), local.identity.fingerprint()));
+    beacon(&devices, shown)
+}
+
+/// Receiving works without discovery, so a failure is only reported.
+pub fn advertise(local: &Local, port: u16, visible: bool) -> Option<Advertisement> {
+    if !discover::enabled() {
+        return None;
+    }
+    announcement(local, visible)
+        .and_then(|properties| Advertisement::start(port, &properties))
+        .inspect_err(|error| eprintln!("not discoverable: {error}"))
+        .ok()
+}
+
+/// Who an unpaired device is, as far as it can be told.
+pub fn stranger(claimed: &str, address: SocketAddr, peer: Fingerprint) -> String {
+    let print = peer.to_string();
+    format!(
+        "Unpaired device calling itself {claimed:?} ({address}, {})",
+        &print[..16]
+    )
+}
+
+pub fn describe(offer: &Offer) -> String {
+    format!(
+        "{} and {}, {}: {}",
+        count(offer.files, "file"),
+        count(offer.dirs, "folder"),
+        size(offer.bytes),
+        listed(&offer.names)
+    )
+}
+
+/// The first few names, and how many are left.
+fn listed(names: &[String]) -> String {
+    const SHOWN: usize = 5;
+    let shown = names[..names.len().min(SHOWN)].join(", ");
+    match names.len().saturating_sub(SHOWN) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}

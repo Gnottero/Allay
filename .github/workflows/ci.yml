@@ -32,6 +32,8 @@ jobs:
       # Shared runners are noisy, so the floor is below the 500 MB/s target.
       - name: Loopback throughput and memory
         run: MIN_MBPS=200 ./scripts/bench-loopback.sh
+      - name: Idle memory of the service
+        run: ./scripts/check-idle.sh
 
   deny:
     name: deny

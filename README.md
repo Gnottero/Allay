@@ -46,6 +46,20 @@ An address also works in place of a name. Paired devices are accepted without
 questions. Existing files are never
 overwritten, and symbolic links inside folders are skipped.
 
+### Receive in the background
+
+`allay daemon` receives into your download folder until you stop it, so there is
+nothing to start before each transfer:
+
+```sh
+allay daemon                # or: allay daemon --dir ~/Incoming
+allay status                # what it is doing
+allay visible               # let unpaired devices ask, for 10 minutes
+allay accept 1              # or: allay reject 1
+```
+
+Text sent to it appears in its output. `allay pair` works while it runs.
+
 ### Without pairing
 
 Start the receiver with `--visible`, which for 10 minutes asks you about offers
@@ -64,8 +78,8 @@ and the device list are kept in `~/.local/share/allay` (or `$ALLAY_HOME`).
 
 Current limits:
 
-- `allay receive` and `allay pair` use the same port, so not both at once.
-- A receiver announces the devices it was paired with when it started.
+- `allay receive` uses the same port as the service, so not both at once.
+- Starting the service with your session comes later.
 - A firewall on the receiver must allow TCP port 47657, and UDP 5353 for
   automatic discovery.
 - Only transfers between paired devices can be resumed. Until then, or for 7

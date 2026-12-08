@@ -19,8 +19,9 @@ path = "src/main.rs"
 allay-core = { path = "../allay-core" }
 allay-net = { path = "../allay-net" }
 lexopt = "0.3"
+minicbor = { version = "2", features = ["alloc", "derive"] }
 rustix = { version = "1", features = ["system"] }
-tokio = { version = "1", features = ["macros", "net", "rt", "signal", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false }
 
 [dev-dependencies]

@@ -1,5 +1,5 @@
-use crate::Failure;
 use crate::local::Local;
+use crate::{Failure, control};
 
 pub fn list() -> Result<(), Failure> {
     let devices = Local::open()?.store.devices()?;
@@ -26,10 +26,11 @@ pub fn add_address(name: &str, address: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-pub fn forget(name: &str) -> Result<(), Failure> {
+pub async fn forget(name: &str) -> Result<(), Failure> {
     if !Local::open()?.store.forget(name)? {
         return Err(format!("no paired device is called {name:?}").into());
     }
+    control::reload().await;
     println!("Forgot {name}");
     Ok(())
 }

@@ -15,3 +15,5 @@ project follows [Semantic Versioning](https://semver.org).
 - `allay nearby` and `allay address`.
 - Interrupted transfers between paired devices continue where they stopped.
 - `allay send <device> --text` sends a snippet or a link.
+- `allay daemon` receives in the background, controlled with `allay status`,
+  `visible`, `accept` and `reject`.
