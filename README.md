@@ -66,8 +66,13 @@ click by default, or whatever you bound to `context`). Clicking or dismissing a
 notification never accepts anything by itself.
 
 Text sent to it is shown in a notification and written to its output.
-`allay pair` works while it runs. Set `ALLAY_NOTIFICATIONS=off` to run it
-without notifications.
+`allay pair` works while it runs.
+
+The service also puts an icon in the system tray, if your panel has one. Its menu
+shows what it is doing, switches visibility on and off, and has Reject and Accept
+for each waiting request.
+
+Set `ALLAY_NOTIFICATIONS=off` or `ALLAY_TRAY=off` to run without either.
 
 ### Without pairing
 

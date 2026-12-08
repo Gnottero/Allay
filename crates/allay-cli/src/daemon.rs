@@ -11,10 +11,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use allay_core::{
-    IncomingText, Request, Session, displayable, pair_as_responder, remove_stale_partials,
+    IncomingText, Offer, Request, Session, displayable, pair_as_responder, remove_stale_partials,
 };
-use allay_linux::{Answer, Notifications};
-use allay_net::{Advertisement, Connection, Listener, Purpose, local_addresses};
+use allay_linux::{Answer, Choice, Notifications, Pending, Snapshot, Tray};
+use allay_net::{Advertisement, Connection, Fingerprint, Listener, Purpose, local_addresses};
 use tokio::io::AsyncReadExt;
 use tokio::net::{TcpStream, UnixListener, UnixStream};
 use tokio::signal::unix::{SignalKind, signal};
@@ -26,7 +26,7 @@ use tokio_rustls::server::TlsStream;
 use crate::control::{self, Reply, Request as Order, Status};
 use crate::intake::{self, Arrival, KEEP_PARTIAL, VISIBLE_FOR, Waiting};
 use crate::local::Local;
-use crate::progress::{Meter, size};
+use crate::progress::{Meter, count, size};
 use crate::{Failure, args, pair};
 
 /// Transfers written at the same time.
@@ -47,6 +47,7 @@ struct Daemon {
     advertisement: Option<Advertisement>,
     active: Semaphore,
     desktop: Notifications,
+    tray: Tray,
     state: RefCell<State>,
 }
 
@@ -54,10 +55,45 @@ struct Daemon {
 struct State {
     next_id: u32,
     /// What waits for the user's word.
-    asking: BTreeMap<u32, (String, oneshot::Sender<bool>)>,
+    asking: BTreeMap<u32, (Asked, oneshot::Sender<bool>)>,
     visible_until: Option<Instant>,
     /// Where pairing connections go, while someone waits for one.
     pairing: Option<mpsc::Sender<(SocketAddr, Connection<Stream>)>>,
+}
+
+/// A request from an unpaired device, in words.
+struct Asked {
+    /// The whole of it, for the notification and `allay status`.
+    what: String,
+    /// The same in parts, for the tray menu.
+    title: String,
+    details: Vec<String>,
+}
+
+impl Asked {
+    fn new(claimed: &str, address: SocketAddr, peer: Fingerprint, offer: Option<&Offer>) -> Self {
+        let who = intake::stranger(claimed, address, peer);
+        let print = peer.to_string();
+        let mut details = vec![format!("{address}, {}", &print[..16])];
+        let short: String = claimed.chars().take(24).collect();
+        let (what, wants) = match offer {
+            Some(offer) => {
+                details.extend(offer.names.iter().take(5).cloned());
+                if offer.names.len() > 5 {
+                    details.push(format!("and {} more", offer.names.len() - 5));
+                }
+                let amount = format!("{}, {}", count(offer.files, "file"), size(offer.bytes));
+                (format!("{who} offers {}", intake::describe(offer)), amount)
+            }
+            None => (format!("{who} wants to send text"), "text".into()),
+        };
+        Self {
+            what,
+            // "Unpaired" first, so that no chosen name can pass for a device.
+            title: format!("Unpaired {short:?}: {wants}"),
+            details,
+        }
+    }
 }
 
 /// Runs until told to stop.
@@ -85,10 +121,19 @@ pub async fn run(options: args::Daemon) -> Result<(), Failure> {
     println!("Listening on port {port}");
 
     let advertisement = intake::advertise(&local, port, false);
-    let (desktop, mut answers) = if notifications_enabled() {
+    let (desktop, mut answers) = if enabled("ALLAY_NOTIFICATIONS") {
         Notifications::start()
     } else {
         Notifications::off()
+    };
+    let snapshot = Snapshot {
+        folder: dir.display().to_string(),
+        ..Snapshot::default()
+    };
+    let (tray, mut choices) = if enabled("ALLAY_TRAY") {
+        Tray::start(snapshot)
+    } else {
+        Tray::off()
     };
     let daemon = Rc::new(Daemon {
         local,
@@ -97,6 +142,7 @@ pub async fn run(options: args::Daemon) -> Result<(), Failure> {
         advertisement,
         active: Semaphore::new(MAX_ACTIVE),
         desktop,
+        tray,
         state: RefCell::default(),
     });
 
@@ -119,6 +165,12 @@ pub async fn run(options: args::Daemon) -> Result<(), Failure> {
                     // It may have been answered or given up meanwhile.
                     daemon.answer(request, accept);
                 }
+                Some(choice) = choices.recv() => match choice {
+                    Choice::Answer(Answer { request, accept }) => {
+                        daemon.answer(request, accept);
+                    }
+                    Choice::Visible(on) => daemon.set_visible(on),
+                },
                 client = control.accept() => {
                     spawn_local(Rc::clone(&daemon).obey(client?.0));
                 }
@@ -138,13 +190,16 @@ pub async fn run(options: args::Daemon) -> Result<(), Failure> {
     // The transfers hold on to the service until they are dropped.
     drop(tasks);
     if let Some(daemon) = Rc::into_inner(daemon) {
+        daemon.tray.stop().await;
         daemon.desktop.stop().await;
     }
     result
 }
 
-fn notifications_enabled() -> bool {
-    std::env::var_os("ALLAY_NOTIFICATIONS").is_none_or(|value| value != "off")
+/// Whether a part of the desktop integration is wanted: it is unless its
+/// variable says `off`.
+fn enabled(variable: &str) -> bool {
+    std::env::var_os(variable).is_none_or(|value| value != "off")
 }
 
 /// Removes the socket when the service ends. The lock is held until then.
@@ -225,6 +280,7 @@ impl Daemon {
         let until = on.then(|| Instant::now() + VISIBLE_FOR);
         self.state.borrow_mut().visible_until = until;
         self.announce();
+        self.refresh_tray();
         if let Some(until) = until {
             let daemon = Rc::clone(self);
             spawn_local(async move {
@@ -235,6 +291,25 @@ impl Daemon {
                 }
             });
         }
+    }
+
+    /// Call after any change to what the tray shows.
+    fn refresh_tray(&self) {
+        let state = self.state.borrow();
+        let waiting = state
+            .asking
+            .iter()
+            .map(|(&request, (asked, _))| Pending {
+                request,
+                title: asked.title.clone(),
+                details: asked.details.clone(),
+            })
+            .collect();
+        self.tray.show(Snapshot {
+            folder: self.dir.display().to_string(),
+            visible_until: state.visible_until.map(Instant::into_std),
+            waiting,
+        });
     }
 
     async fn receive(self: Rc<Self>, waiting: Waiting) {
@@ -254,20 +329,16 @@ impl Daemon {
         let paired = self.local.store.device(peer)?;
 
         if paired.is_none() {
-            let what = match &request {
-                Request::Files(incoming) => format!(
-                    "{} offers {}",
-                    intake::stranger(&incoming.offer().sender, address, peer),
-                    intake::describe(incoming.offer())
-                ),
-                Request::Text(incoming) => format!(
-                    "{} wants to send text",
-                    intake::stranger(incoming.sender(), address, peer)
-                ),
+            let asked = match &request {
+                Request::Files(incoming) => {
+                    let offer = incoming.offer();
+                    Asked::new(&offer.sender, address, peer, Some(offer))
+                }
+                Request::Text(incoming) => Asked::new(incoming.sender(), address, peer, None),
             };
             let refusal = match self.visible() {
                 None => Some("the two devices are not paired, and the receiver is not visible"),
-                Some(_) => self.ask(what).await.err(),
+                Some(_) => self.ask(asked).await.err(),
             };
             if let Some(why) = refusal {
                 match request {
@@ -350,7 +421,7 @@ impl Daemon {
     }
 
     /// Waits for the user to decide. The error says why the answer is no.
-    async fn ask(&self, what: String) -> Result<(), &'static str> {
+    async fn ask(&self, asked: Asked) -> Result<(), &'static str> {
         let (id, answer) = {
             let mut state = self.state.borrow_mut();
             if state.asking.len() >= MAX_ASKING {
@@ -359,14 +430,16 @@ impl Daemon {
             state.next_id += 1;
             let id = state.next_id;
             let (sender, answer) = oneshot::channel();
-            println!("{what}\n  allay accept {id}, or allay reject {id}");
-            self.desktop.ask(id, what.clone(), ASK_FOR);
-            state.asking.insert(id, (what, sender));
+            println!("{}\n  allay accept {id}, or allay reject {id}", asked.what);
+            self.desktop.ask(id, asked.what.clone(), ASK_FOR);
+            state.asking.insert(id, (asked, sender));
             (id, answer)
         };
+        self.refresh_tray();
         let answer = timeout(ASK_FOR, answer).await;
         self.state.borrow_mut().asking.remove(&id);
         self.desktop.withdraw(id);
+        self.refresh_tray();
         match answer {
             Ok(Ok(true)) => Ok(()),
             Ok(Ok(false)) => Err("the receiver said no"),
@@ -377,6 +450,7 @@ impl Daemon {
     /// Gives the user's word on a waiting request. False if none has that number.
     fn answer(&self, id: u32, accept: bool) -> bool {
         let asked = self.state.borrow_mut().asking.remove(&id);
+        self.refresh_tray();
         asked.is_some_and(|(_, answer)| answer.send(accept).is_ok())
     }
 
@@ -456,7 +530,7 @@ impl Daemon {
             .borrow()
             .asking
             .iter()
-            .map(|(&id, (what, _))| (id, what.clone()))
+            .map(|(&id, (asked, _))| (id, asked.what.clone()))
             .collect();
         Status {
             dir: self.dir.display().to_string(),

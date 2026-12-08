@@ -19,3 +19,5 @@ project follows [Semantic Versioning](https://semver.org).
   `visible`, `accept` and `reject`.
 - Desktop notifications from the service: Reject and Accept for unpaired
   devices, and news of what arrived or failed.
+- A tray icon for the service: its state, waiting requests with Reject and
+  Accept, and a switch to be visible for 10 minutes.

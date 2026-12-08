@@ -15,10 +15,6 @@ workspace = true
 allay-core = { path = "../allay-core" }
 # zbus already depends on it; used to read its signal stream.
 futures-lite = "2"
+ksni = { version = "0.3", default-features = false, features = ["tokio"] }
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
-
-# Only the spike uses these so far.
-[dev-dependencies]
-futures-util = { version = "0.3", default-features = false }
-ksni = { version = "0.3", default-features = false, features = ["tokio"] }
