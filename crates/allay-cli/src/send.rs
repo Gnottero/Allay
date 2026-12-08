@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use allay_core::{Device, scan, send};
+use allay_core::{Device, Error, scan, send};
 use allay_net::{Connection, DEFAULT_PORT, Purpose, connect, connect_first, local_addresses};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
@@ -35,14 +35,22 @@ pub async fn run(options: args::Send) -> Result<(), Failure> {
     };
     // The clock starts at the first progress report, once the offer is accepted.
     let mut meter = None;
-    let theirs = send(
+    let sent = send(
         target.connection.stream,
         &local.name,
         &manifest,
         mine,
         |progress| meter.get_or_insert_with(Meter::new).update(progress),
     )
-    .await?;
+    .await;
+    let theirs = match sent {
+        Ok(theirs) => theirs,
+        // A paired receiver keeps what arrived over a broken connection.
+        Err(error @ (Error::Io(_) | Error::Timeout)) if target.paired.is_some() => {
+            return Err(format!("{error}. Run the same command again to continue").into());
+        }
+        Err(error) => return Err(error.into()),
+    };
 
     if let Some(device) = target.paired {
         // The address that just worked goes first.

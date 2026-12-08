@@ -6,8 +6,8 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-use allay_core::{Error, receive_offer, scan, send};
-use allay_proto::{FrameKind, Message, Offer, header};
+use allay_core::{Error, receive_offer, remove_stale_partials, scan, send};
+use allay_proto::{Fingerprint, FrameKind, Message, Offer, header};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
 
@@ -45,7 +45,7 @@ fn transfer(sources: &[PathBuf], dest: &Path) -> Vec<PathBuf> {
         let (near, far) = duplex(64 * 1024);
         let receiver = async {
             let incoming = receive_offer(far).await?;
-            incoming.accept(dest, Vec::new(), |_| {}).await
+            incoming.accept(dest, Vec::new(), None, |_| {}).await
         };
         let (sent, received) =
             tokio::join!(send(near, "test", &manifest, Vec::new(), |_| {}), receiver);
@@ -186,6 +186,7 @@ fn offer(files: u64, bytes: u64) -> Message {
         bytes,
         names: vec!["a".into(), "big".into()],
         addresses: None,
+        id: None,
     })
 }
 
@@ -194,6 +195,7 @@ fn file(path: &str, size: u64) -> Message {
         path: path.into(),
         size,
         mtime: None,
+        offset: None,
     }
 }
 
@@ -222,7 +224,7 @@ fn attack(offered: Message, items: Vec<Result<Message, &'static [u8]>>) -> Error
         near.shutdown().await.unwrap();
         let received = async {
             let incoming = receive_offer(far).await?;
-            incoming.accept(&dest, Vec::new(), |_| {}).await
+            incoming.accept(&dest, Vec::new(), None, |_| {}).await
         };
         let mut sink = Vec::new();
         let (received, _) = tokio::join!(received, near.read_to_end(&mut sink));
@@ -329,7 +331,10 @@ fn paired_devices_tell_each_other_their_addresses() {
             let incoming = receive_offer(far).await.unwrap();
             let learnt = incoming.offer().addresses.clone();
             let mine = vec!["10.0.0.2:2".to_owned()];
-            incoming.accept(dest.path(), mine, |_| {}).await.unwrap();
+            incoming
+                .accept(dest.path(), mine, None, |_| {})
+                .await
+                .unwrap();
             learnt
         };
         let sent = send(near, "test", &manifest, claimed, |_| {});
@@ -339,4 +344,128 @@ fn paired_devices_tell_each_other_their_addresses() {
     assert_eq!(sender_learnt, ["10.0.0.2:2"]);
     // Only literal addresses are kept.
     assert_eq!(receiver_learnt.unwrap(), ["10.0.0.1:1"]);
+}
+
+// Resuming. The sender is cut off after a number of bytes by a relay.
+
+const PAIRED: Fingerprint = Fingerprint([7; 32]);
+
+/// Sends `sources`, letting only `limit` bytes reach the receiver. Returns the
+/// bytes the receiver had when the transfer began, and whether it completed.
+fn attempt(sources: &[PathBuf], dest: &Path, limit: u64) -> (u64, bool) {
+    let manifest = scan(sources).unwrap();
+    run(async {
+        let (near, relay_near) = duplex(64 * 1024);
+        let (relay_far, far) = duplex(64 * 1024);
+        let relay = async {
+            let (from_sender, mut to_sender) = tokio::io::split(relay_near);
+            let (mut from_receiver, mut to_receiver) = tokio::io::split(relay_far);
+            let mut limited = from_sender.take(limit);
+            let forward = async {
+                let _ = tokio::io::copy(&mut limited, &mut to_receiver).await;
+                let _ = to_receiver.shutdown().await;
+            };
+            let back = tokio::io::copy(&mut from_receiver, &mut to_sender);
+            tokio::select! {
+                _ = forward => {}
+                _ = back => {}
+            }
+        };
+        let first = std::cell::Cell::new(None);
+        let receiver = async {
+            let incoming = receive_offer(far).await?;
+            incoming
+                .accept(dest, Vec::new(), Some(PAIRED), |p| {
+                    first.set(first.get().or(Some(p.bytes)));
+                })
+                .await
+        };
+        let sent_first = std::cell::Cell::new(None);
+        let sender = send(near, "test", &manifest, Vec::new(), |p| {
+            sent_first.set(sent_first.get().or(Some(p.bytes)));
+        });
+        let (sent, received, ()) = tokio::join!(sender, receiver, relay);
+        if sent.is_ok() {
+            // Both sides agree on where the transfer began.
+            assert_eq!(sent_first.get(), first.get());
+        }
+        (first.get().unwrap_or(0), received.is_ok())
+    })
+}
+
+fn pattern(len: usize, seed: u8) -> Vec<u8> {
+    (0..len).map(|i| (i % 251) as u8 ^ seed).collect()
+}
+
+/// A folder of three files, the middle one large.
+fn three_files() -> (TempDir, PathBuf) {
+    let source = TempDir::new().unwrap();
+    let root = source.path().join("set");
+    fs::create_dir_all(root.join("sub")).unwrap();
+    fs::write(root.join("a"), pattern(100_000, 1)).unwrap();
+    fs::write(root.join("b"), pattern(3_000_000, 2)).unwrap();
+    fs::write(root.join("sub/c"), pattern(10_000, 3)).unwrap();
+    (source, root)
+}
+
+#[test]
+fn resumes_where_it_stopped() {
+    let (source, root) = three_files();
+    let dest = TempDir::new().unwrap();
+    let sources = [root];
+
+    assert_eq!(attempt(&sources, dest.path(), 1_500_000), (0, false));
+    let (had, done) = attempt(&sources, dest.path(), u64::MAX);
+    assert!(done);
+    assert!(had > 1_000_000, "{had}");
+    // Identical, and no staging folder is left.
+    assert_eq!(tree(dest.path()), tree(source.path()));
+}
+
+#[test]
+fn survives_being_cut_off_again_and_again() {
+    let (source, root) = three_files();
+    let dest = TempDir::new().unwrap();
+    let sources = [root];
+
+    // Including cuts before the half done file is even continued.
+    for limit in [700_000, 200, 600_000, 10, 1_000_000] {
+        assert!(!attempt(&sources, dest.path(), limit).1, "{limit}");
+    }
+    assert!(attempt(&sources, dest.path(), u64::MAX).1);
+    assert_eq!(tree(dest.path()), tree(source.path()));
+}
+
+#[test]
+fn restarts_a_file_whose_beginning_changed() {
+    let (source, root) = three_files();
+    let dest = TempDir::new().unwrap();
+    let b = root.join("b");
+    let modified = fs::metadata(&b).unwrap().modified().unwrap();
+    let sources = [root];
+
+    assert!(!attempt(&sources, dest.path(), 1_500_000).1);
+    // Same size and time, so the transfer is recognised; other contents.
+    fs::write(&b, pattern(3_000_000, 9)).unwrap();
+    let file = fs::File::options().write(true).open(&b).unwrap();
+    file.set_modified(modified).unwrap();
+
+    assert!(attempt(&sources, dest.path(), u64::MAX).1);
+    assert_eq!(tree(dest.path()), tree(source.path()));
+}
+
+#[test]
+fn removes_only_old_partial_folders() {
+    let (_source, root) = three_files();
+    let dest = TempDir::new().unwrap();
+    fs::create_dir(dest.path().join("mine")).unwrap();
+    assert!(!attempt(&[root], dest.path(), 1_000_000).1);
+    assert_eq!(fs::read_dir(dest.path()).unwrap().count(), 2);
+
+    remove_stale_partials(dest.path(), Duration::from_secs(3600)).unwrap();
+    assert_eq!(fs::read_dir(dest.path()).unwrap().count(), 2);
+    std::thread::sleep(Duration::from_millis(20));
+    remove_stale_partials(dest.path(), Duration::from_millis(1)).unwrap();
+    assert_eq!(fs::read_dir(dest.path()).unwrap().count(), 1);
+    assert!(dest.path().join("mine").is_dir());
 }
