@@ -5,12 +5,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-use allay_proto::{Fingerprint, FrameKind, Message, Offer, RelPath, Resume};
+use allay_proto::{Fingerprint, FrameKind, MAX_TEXT_LEN, Message, Offer, RelPath, Resume};
 use tokio::fs::OpenOptions;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
 
 use crate::send::printable;
 use crate::staging::{Kept, Staging};
+use crate::text::IncomingText;
 use crate::wire::{Reader, Writer};
 use crate::{Error, IDLE_TIMEOUT, Progress, socket_addresses, told};
 
@@ -24,19 +25,38 @@ pub struct Incoming<S> {
     offer: Offer,
 }
 
-/// Reads the offer from a new connection.
-pub async fn receive_offer<S>(stream: S) -> Result<Incoming<S>, Error>
+/// What a new connection asks for.
+pub enum Request<S> {
+    /// To send files.
+    Files(Incoming<S>),
+    /// To send text.
+    Text(IncomingText<S>),
+}
+
+/// Reads the request from a new connection.
+pub async fn receive_request<S>(stream: S) -> Result<Request<S>, Error>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let (input, output) = tokio::io::split(stream);
     let mut reader = Reader::new(input);
-    let Message::Offer(mut offer) = reader.message(OFFER_TIMEOUT).await? else {
-        return Err(Error::Protocol("expected an offer".into()));
+    let writer = Writer::new(output);
+    let mut offer = match reader.message(OFFER_TIMEOUT).await? {
+        Message::Offer(offer) => offer,
+        Message::Text { sender, text } if text.len() <= MAX_TEXT_LEN => {
+            let sender = short_name(&sender);
+            return Ok(Request::Text(IncomingText {
+                reader,
+                writer,
+                sender,
+                text,
+            }));
+        }
+        _ => return Err(Error::Protocol("expected an offer".into())),
     };
 
     // These are shown to the user before deciding.
-    offer.sender = printable(&offer.sender).chars().take(64).collect();
+    offer.sender = short_name(&offer.sender);
     offer.addresses = told(socket_addresses(offer.addresses.take()));
     for name in &offer.names {
         if name.contains('/') || RelPath::parse(name).is_err() {
@@ -44,11 +64,15 @@ where
         }
     }
 
-    Ok(Incoming {
+    Ok(Request::Files(Incoming {
         reader,
-        writer: Writer::new(output),
+        writer,
         offer,
-    })
+    }))
+}
+
+fn short_name(name: &str) -> String {
+    printable(name).chars().take(64).collect()
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Incoming<S> {
