@@ -80,7 +80,7 @@ Each milestone ends with something you can run, and a review before the next.
 
 | # | Delivers | Done when |
 |---|---|---|
-| M0 Foundations | rustup, git repo, workspace, licences, README, CI (fmt, clippy, tests, `cargo-deny`, size check); check the name "Allay" for clashes | CI is green on an empty binary |
+| M0 Foundations | rustup, git repo, workspace, licences, README, CI (fmt, clippy, tests, `cargo-deny`, size check); check the project name for clashes | CI is green on an empty binary |
 | M1 First transfer | CLI send/receive of files and folders to a given address, TLS, path safety, progress. Receiving is manual accept only | Folder arrives byte-identical; benchmark meets the speed target |
 | M2 Trust and discovery | Identity, pairing, guests, mDNS, address book, resume, text messages | Two PCs pair; a killed transfer resumes; transfer works over Tailscale |
 | M3 Linux daemon | Daemon, socket, notifications, tray, clipboard actions, picker, history, multi-send, systemd unit | Daily use without a terminal; idle RAM and size targets met. Tag `v0.1` |
