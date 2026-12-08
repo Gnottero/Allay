@@ -1,27 +1,61 @@
 //! The `allay` command line tool.
 
+mod args;
+mod progress;
+mod receive;
+mod send;
+
 use std::process::ExitCode;
 
-const USAGE: &str = "\
-Usage: allay [OPTIONS]
+use args::Command;
 
-Options:
-  -h, --help     Print this help
-  -V, --version  Print the version";
+/// Errors only ever reach the user as text.
+type Failure = Box<dyn std::error::Error>;
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args_os()
-        .skip(1)
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
-
-    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        [] | ["-h" | "--help"] => println!("{USAGE}"),
-        ["-V" | "--version"] => println!("allay {}", env!("CARGO_PKG_VERSION")),
-        _ => {
-            eprintln!("allay: unknown arguments\n\n{USAGE}");
+    let command = match args::parse(lexopt::Parser::from_env()) {
+        Ok(command) => command,
+        Err(error) => {
+            eprintln!("allay: {error}\n\n{}", args::USAGE);
             return ExitCode::from(2);
         }
+    };
+    match command {
+        Command::Help => println!("{}", args::USAGE),
+        Command::Version => println!("allay {}", env!("CARGO_PKG_VERSION")),
+        Command::Send(options) => return run(send::run(options)),
+        Command::Receive(options) => return run(receive::run(options)),
     }
     ExitCode::SUCCESS
+}
+
+/// Runs a command until it finishes or the user presses Ctrl+C. Interrupting
+/// drops the command, which removes any partly received files.
+fn run(command: impl Future<Output = Result<(), Failure>>) -> ExitCode {
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("allay: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let result = runtime.block_on(async {
+        tokio::select! {
+            result = command => result,
+            _ = tokio::signal::ctrl_c() => Err("interrupted".into()),
+        }
+    });
+    // A prompt may still be blocked reading the terminal.
+    runtime.shutdown_background();
+
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("allay: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }
