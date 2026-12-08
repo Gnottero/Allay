@@ -1,10 +1,13 @@
 //! Choosing from a list in the desktop's launcher, in its `dmenu` mode, or in a
 //! `zenity` dialog.
 
+use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::process::{Command, Stdio};
 
 use tokio::task::spawn_blocking;
+
+use crate::installed;
 
 type Launcher = (&'static str, &'static [&'static str]);
 
@@ -45,6 +48,12 @@ fn launchers(desktop: &str) -> [Launcher; 4] {
     } else {
         [ROFI, FUZZEL, WOFI, ZENITY]
     }
+}
+
+/// The launcher [`pick`] would use on `desktop`, if any is on `path`.
+pub fn launcher(desktop: &str, path: &OsStr) -> Option<&'static str> {
+    let mut names = launchers(desktop).into_iter().map(|(name, _)| name);
+    names.find(|name| installed(name, path))
 }
 
 /// Offers `entries`, one per line, and returns the positions of the chosen ones,

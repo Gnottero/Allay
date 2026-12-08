@@ -12,7 +12,7 @@ use crate::Failure;
 use crate::local::Local;
 
 /// How long to listen for announcements.
-const LOOK_FOR: Duration = Duration::from_secs(3);
+pub const LOOK_FOR: Duration = Duration::from_secs(3);
 
 /// `ALLAY_DISCOVERY=off` keeps a device off the network's service list.
 pub fn enabled() -> bool {

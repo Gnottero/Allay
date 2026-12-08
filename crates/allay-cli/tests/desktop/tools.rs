@@ -1,5 +1,5 @@
-//! Stand-ins for `wl-copy`, `xdg-open`, `systemd-run`, `rofi` and `zenity`,
-//! which write down what they are given.
+//! Stand-ins for `wl-copy`, `xdg-open`, `systemd-run`, `systemctl`, `rofi` and
+//! `zenity`. Most write down what they are given.
 
 use std::ffi::OsString;
 use std::fs::{self, Permissions};
@@ -25,6 +25,14 @@ impl Tools {
             "#!/bin/sh\necho \"$@\" >> '{at}/scoped'\n\
              while [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n"
         );
+        // Says what `answer` was given for the question, using no other program.
+        let systemctl = format!(
+            "#!/bin/sh\ncase \"$*\" in\n\
+             *is-enabled*) f=enabled ;;\n*show-environment*) f=environment ;;\n\
+             *show*) f=state ;;\n*graphical-session*) f=session ;;\n*) f=firewalls ;;\nesac\n\
+             [ -f '{at}/systemctl-'$f ] || exit 0\n\
+             while IFS= read -r line; do echo \"$line\"; done < '{at}/systemctl-'$f\n"
+        );
         // Chooses what `choose` said, or else is closed as with Escape.
         let launcher = |name| {
             format!(
@@ -36,6 +44,7 @@ impl Tools {
             ("wl-copy", copy),
             ("xdg-open", open),
             ("systemd-run", scope),
+            ("systemctl", systemctl),
             ("rofi", launcher("rofi")),
             ("zenity", launcher("zenity")),
         ];
@@ -50,6 +59,29 @@ impl Tools {
     /// Makes the launcher hand back `entry`, or several, one per line.
     pub fn choose(&self, entry: &str) {
         fs::write(self.0.path().join("choice"), format!("{entry}\n")).unwrap();
+    }
+
+    /// Makes `systemctl` answer `text` to the question called `name`.
+    pub fn answer(&self, name: &str, text: &str) {
+        let path = self.0.path().join(format!("systemctl-{name}"));
+        fs::write(path, format!("{text}\n")).unwrap();
+    }
+
+    /// Adds a `firewall-cmd` that says yes or no to every query.
+    pub fn firewalld(&self, open: bool) {
+        let path = self.0.path().join("firewall-cmd");
+        let status = i32::from(!open);
+        fs::write(&path, format!("#!/bin/sh\nexit {status}\n")).unwrap();
+        fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
+    }
+
+    pub fn remove(&self, name: &str) {
+        fs::remove_file(self.0.path().join(name)).unwrap();
+    }
+
+    /// A `PATH` with nothing else on it.
+    pub fn only(&self) -> OsString {
+        self.0.path().into()
     }
 
     /// A `PATH` on which these come first.

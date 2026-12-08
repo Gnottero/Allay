@@ -11,6 +11,8 @@ use std::process::{Command, Stdio};
 
 use tokio::task::spawn_blocking;
 
+use crate::installed;
+
 /// Puts `text` on the clipboard with `wl-copy`.
 pub async fn copy(text: String) -> Result<(), String> {
     let mut command = tool("wl-copy");
@@ -34,7 +36,8 @@ fn tool(name: &str) -> Command {
     // Set by systemd for what a service runs. A tool that is missing is run
     // directly, so that the error says which.
     let service = std::env::var_os("INVOCATION_ID").is_some();
-    if !(service && installed(name) && installed("systemd-run")) {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    if !(service && installed(name, &path) && installed("systemd-run", &path)) {
         return Command::new(name);
     }
     let mut command = Command::new("systemd-run");
@@ -44,11 +47,6 @@ fn tool(name: &str) -> Command {
     command.arg(format!("--description=Allay: {name}"));
     command.args(["--", name]);
     command
-}
-
-fn installed(name: &str) -> bool {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path).any(|folder| folder.join(name).is_file())
 }
 
 async fn run(name: &str, mut command: Command, input: Option<String>) -> Result<(), String> {

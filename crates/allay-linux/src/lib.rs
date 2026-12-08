@@ -4,12 +4,14 @@ mod actions;
 mod clock;
 mod launcher;
 mod notifications;
+mod session;
 mod tray;
 
 pub use actions::{copy, open};
 pub use clock::local_times;
-pub use launcher::pick;
+pub use launcher::{launcher, pick};
 pub use notifications::Notifications;
+pub use session::{Services, installed, services};
 pub use tray::{Pending, ReceivedText, Snapshot, Tray};
 
 /// Something the user chose, in a notification or in the tray menu.

@@ -152,7 +152,7 @@ async fn deliver(
 
 /// Runs the futures side by side on this task, and returns what each gave, in
 /// their order.
-async fn together<F: Future>(futures: Vec<F>) -> Vec<F::Output> {
+pub async fn together<F: Future>(futures: Vec<F>) -> Vec<F::Output> {
     let mut running: Vec<_> = futures.into_iter().map(|f| (Box::pin(f), None)).collect();
     poll_fn(|context| {
         let mut waiting = false;
