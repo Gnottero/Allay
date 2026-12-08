@@ -10,3 +10,15 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+allay-proto = { path = "../allay-proto" }
+blake3 = "1"
+rustix = { version = "1", features = ["fs"] }
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "time"] }
+
+[dev-dependencies]
+blake3 = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["rt"] }
