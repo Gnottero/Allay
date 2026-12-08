@@ -5,6 +5,9 @@ nearby or far away. Written in Rust to stay small and fast.
 
 > **Status: early development.** There is nothing to install yet.
 
+See the [project plan](docs/PLAN.md) for the design and roadmap, and
+[CONTRIBUTING.md](CONTRIBUTING.md) to take part.
+
 ## Planned for 1.0
 
 - Files and folders, with resume after interruption
