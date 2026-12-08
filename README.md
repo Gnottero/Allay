@@ -36,6 +36,12 @@ each other, VPN ones included; you can add one yourself:
 allay address laptop laptop.my-tailnet.ts.net
 ```
 
+Send a link or a snippet the same way; it is printed on the receiver:
+
+```sh
+allay send laptop --text "https://example.org"
+```
+
 An address also works in place of a name. Paired devices are accepted without
 questions. Existing files are never
 overwritten, and symbolic links inside folders are skipped.

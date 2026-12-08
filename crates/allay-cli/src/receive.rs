@@ -2,7 +2,9 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use allay_core::{Incoming, Offer, beacon, receive_offer, remove_stale_partials};
+use allay_core::{
+    IncomingText, Offer, Request, beacon, displayable, receive_request, remove_stale_partials,
+};
 use allay_net::{Advertisement, Fingerprint, Listener, Purpose, local_addresses};
 use tokio::net::TcpStream;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
@@ -25,7 +27,7 @@ const MAX_WAITING: usize = 8;
 struct Waiting {
     address: SocketAddr,
     peer: Fingerprint,
-    incoming: Incoming<TlsStream<TcpStream>>,
+    request: Request<TlsStream<TcpStream>>,
     /// Frees a place for another connection when dropped.
     _place: OwnedSemaphorePermit,
 }
@@ -126,12 +128,12 @@ fn listen(listener: Listener) -> mpsc::Receiver<Waiting> {
                     Ok(connection) => connection,
                     Err(error) => return eprintln!("{address}: {error}"),
                 };
-                match receive_offer(connection.stream).await {
-                    Ok(incoming) => {
+                match receive_request(connection.stream).await {
+                    Ok(request) => {
                         let waiting = Waiting {
                             address,
                             peer: connection.peer,
-                            incoming,
+                            request,
                             _place: place,
                         };
                         let _ = offers.send(waiting).await;
@@ -159,18 +161,27 @@ async fn handle(
     let Waiting {
         address,
         peer,
-        incoming,
+        request,
         _place,
     } = waiting;
 
     // Read each time, so that new pairings count at once.
     let paired = local.store.device(peer)?;
     if paired.is_none() && !visible {
-        incoming
-            .decline("the two devices are not paired, and the receiver is not visible")
-            .await?;
+        let why = "the two devices are not paired, and the receiver is not visible";
+        match request {
+            Request::Files(incoming) => incoming.decline(why).await?,
+            Request::Text(incoming) => incoming.decline(why).await?,
+        }
         return Ok(Outcome::Ignored("refused an unpaired device".into()));
     }
+    let incoming = match request {
+        Request::Files(incoming) => incoming,
+        Request::Text(incoming) => {
+            let name = paired.map(|device| device.name);
+            return text(incoming, name, peer, address, options.yes).await;
+        }
+    };
 
     let offer = incoming.offer();
     let bytes = offer.bytes;
@@ -212,6 +223,38 @@ async fn handle(
     for path in paths {
         println!("{}", path.display());
     }
+    Ok(Outcome::Done)
+}
+
+/// Shows text from a paired device, or from a guest once allowed.
+async fn text(
+    incoming: IncomingText<TlsStream<TcpStream>>,
+    paired: Option<String>,
+    peer: Fingerprint,
+    address: SocketAddr,
+    yes: bool,
+) -> Result<Outcome, Failure> {
+    let from = match paired {
+        Some(name) => name,
+        None => {
+            let print = peer.to_string();
+            let from = format!(
+                "Unpaired device calling itself {:?} ({address}, {})",
+                incoming.sender(),
+                &print[..16]
+            );
+            if !yes {
+                eprintln!("{from} wants to send text");
+                if !confirm("Show it?").await? {
+                    incoming.decline("the receiver said no").await?;
+                    return Err("declined".into());
+                }
+            }
+            from
+        }
+    };
+    eprintln!("{from} says:");
+    println!("{}", displayable(&incoming.accept().await));
     Ok(Outcome::Done)
 }
 

@@ -12,17 +12,19 @@ mod send;
 mod source;
 mod staging;
 mod store;
+mod text;
 mod wire;
 
 pub use allay_proto::Offer;
 pub use beacon::{beacon, recognise};
 pub use error::Error;
 pub use pairing::{Pairing, PeerDetails, Session, pair_as_initiator, pair_as_responder};
-pub use receive::{Incoming, receive_offer};
+pub use receive::{Incoming, Request, receive_request};
 pub use send::send;
 pub use source::{Manifest, Skipped, scan};
 pub use staging::remove_stale_partials;
 pub use store::{Device, Store};
+pub use text::{IncomingText, displayable, send_text};
 
 use std::time::Duration;
 

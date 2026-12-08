@@ -13,6 +13,7 @@ Usage:
   allay forget NAME                 Stop trusting a device
   allay receive [--dir DIR] [--port PORT] [--visible] [--once] [--yes]
   allay send [--fingerprint HEX] TO PATH...
+  allay send [--fingerprint HEX] TO --text TEXT
 
 TO is the name of a paired device, or an ADDRESS: a host name or IP address,
 optionally followed by :PORT.
@@ -26,6 +27,7 @@ Receive options:
 
 Send options:
   -f, --fingerprint HEX  Send to this unpaired receiver
+  -t, --text TEXT        Send a snippet of text or a link instead of files
 
   -h, --help             Print this help
   -V, --version          Print the version";
@@ -50,7 +52,12 @@ pub struct Pair {
 pub struct Send {
     pub to: String,
     pub fingerprint: Option<Fingerprint>,
-    pub paths: Vec<PathBuf>,
+    pub content: Content,
+}
+
+pub enum Content {
+    Files(Vec<PathBuf>),
+    Text(String),
 }
 
 pub struct Receive {
@@ -122,11 +129,13 @@ fn end(mut parser: lexopt::Parser, command: Command) -> Result<Command, lexopt::
 fn parse_send(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut fingerprint = None;
     let mut to = None;
-    let mut paths = Vec::new();
+    let mut paths: Vec<PathBuf> = Vec::new();
+    let mut text = None;
 
     while let Some(arg) = parser.next()? {
         match arg {
             Short('f') | Long("fingerprint") => fingerprint = Some(parser.value()?.parse()?),
+            Short('t') | Long("text") => text = Some(parser.value()?.string()?),
             Short('h') | Long("help") => return Ok(Command::Help),
             Value(value) if to.is_none() => to = Some(value.string()?),
             Value(value) => paths.push(value.into()),
@@ -135,13 +144,16 @@ fn parse_send(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     }
 
     let to = to.ok_or("missing the receiver")?;
-    if paths.is_empty() {
-        return Err("nothing to send".into());
-    }
+    let content = match text {
+        Some(text) if paths.is_empty() => Content::Text(text),
+        Some(_) => return Err("send either text or files".into()),
+        None if paths.is_empty() => return Err("nothing to send".into()),
+        None => Content::Files(paths),
+    };
     Ok(Command::Send(Send {
         to,
         fingerprint,
-        paths,
+        content,
     }))
 }
 

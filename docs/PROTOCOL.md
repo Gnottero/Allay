@@ -44,6 +44,7 @@ number and an array of its fields.
 | 6 | Done | sender | |
 | 7 | Complete | receiver | |
 | 8 | Failed | receiver | reason |
+| 9 | Text | sender | sender name, text of at most 32 KiB |
 
 `Offer` is nested: its single field is the array of the values listed.
 
@@ -67,6 +68,11 @@ The receiver may send `Failed` at any moment after `Accept`.
 
 The names in the offer are what the user approves. Every path in `Dir` and
 `File` must start with one of them, or the receiver abandons the transfer.
+
+## Text
+
+A connection may carry `Text` instead of an offer. The receiver answers
+`Complete` once it has taken it, or `Decline`. The same trust rules apply.
 
 ## Resuming
 
