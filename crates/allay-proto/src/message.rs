@@ -28,6 +28,23 @@ pub struct Offer {
     /// Where the sender can be reached. Only told to paired devices.
     #[n(5)]
     pub addresses: Option<Vec<String>>,
+    /// Identifies this exact set of items, so that a transfer can be resumed.
+    #[cbor(n(6), with = "minicbor::bytes")]
+    pub id: Option<[u8; 32]>,
+}
+
+/// Where a receiver asks an interrupted transfer to continue.
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
+pub struct Resume {
+    /// Items it already has, which are not sent again.
+    #[n(0)]
+    pub items: u64,
+    /// Bytes it has of the item after those, if that is a file.
+    #[n(1)]
+    pub offset: u64,
+    /// BLAKE3 hash of those bytes.
+    #[cbor(n(2), with = "minicbor::bytes")]
+    pub hash: [u8; 32],
 }
 
 /// A control message.
@@ -42,6 +59,9 @@ pub enum Message {
         /// Where the receiver can be reached. Only told to paired devices.
         #[n(0)]
         addresses: Option<Vec<String>>,
+        /// Set to continue an interrupted transfer.
+        #[n(1)]
+        resume: Option<Resume>,
     },
     /// Receiver: the offer is refused.
     #[n(2)]
@@ -69,6 +89,9 @@ pub enum Message {
         /// Modification time in seconds since the Unix epoch.
         #[n(2)]
         mtime: Option<u64>,
+        /// The contents that follow start here instead of at the beginning.
+        #[n(3)]
+        offset: Option<u64>,
     },
     /// Sender: the current file is complete.
     #[n(5)]
@@ -130,8 +153,12 @@ mod tests {
                 bytes: 3,
                 names: vec!["a".into()],
                 addresses: None,
+                id: None,
             }),
-            Message::Accept { addresses: None },
+            Message::Accept {
+                addresses: None,
+                resume: None,
+            },
             Message::Decline {
                 reason: "no".into(),
             },
@@ -140,6 +167,7 @@ mod tests {
                 path: "d/a".into(),
                 size: 3,
                 mtime: Some(7),
+                offset: None,
             },
             Message::FileEnd { hash: [0xab; 32] },
             Message::Done,

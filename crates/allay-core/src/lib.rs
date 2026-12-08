@@ -10,6 +10,7 @@ mod random;
 mod receive;
 mod send;
 mod source;
+mod staging;
 mod store;
 mod wire;
 
@@ -20,6 +21,7 @@ pub use pairing::{Pairing, PeerDetails, Session, pair_as_initiator, pair_as_resp
 pub use receive::{Incoming, receive_offer};
 pub use send::send;
 pub use source::{Manifest, Skipped, scan};
+pub use staging::remove_stale_partials;
 pub use store::{Device, Store};
 
 use std::time::Duration;

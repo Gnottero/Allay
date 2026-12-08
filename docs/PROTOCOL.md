@@ -35,11 +35,11 @@ number and an array of its fields.
 
 | # | Message | From | Fields |
 |---|---|---|---|
-| 0 | Offer | sender | sender name, file count, folder count, total bytes, all top-level names, sender addresses (optional) |
-| 1 | Accept | receiver | receiver addresses (optional) |
+| 0 | Offer | sender | sender name, file count, folder count, total bytes, all top-level names, sender addresses (optional), transfer id (optional) |
+| 1 | Accept | receiver | receiver addresses (optional), resume point (optional) |
 | 2 | Decline | receiver | reason |
 | 3 | Dir | sender | path |
-| 4 | File | sender | path, size, modification time (optional) |
+| 4 | File | sender | path, size, modification time (optional), offset (optional) |
 | 5 | FileEnd | sender | BLAKE3 hash of the contents |
 | 6 | Done | sender | |
 | 7 | Complete | receiver | |
@@ -67,6 +67,22 @@ The receiver may send `Failed` at any moment after `Accept`.
 
 The names in the offer are what the user approves. Every path in `Dir` and
 `File` must start with one of them, or the receiver abandons the transfer.
+
+## Resuming
+
+The transfer id is chosen by the sender and must change when the list of items,
+their sizes or their modification times change. Allay uses BLAKE3 in key
+derivation mode, context `allay 1 transfer id`, over every item in the order
+sent.
+
+A receiver that kept part of an interrupted transfer with the same id from the
+same sender puts a resume point in `Accept`: the number of items it already has,
+and the length and BLAKE3 hash of what it has of the next one. The sender omits
+those items. If its file still begins with the same bytes, it sends `File` with
+`offset` set to that length and only the rest of the contents; otherwise it
+sends the whole file. `FileEnd` always hashes the whole file.
+
+Allay keeps partial transfers only from paired devices, for 7 days.
 
 ## Paths
 

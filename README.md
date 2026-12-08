@@ -49,6 +49,9 @@ from unpaired devices. The sender passes the fingerprint the receiver printed:
 allay send --fingerprint <fingerprint> 192.168.1.20 report.pdf
 ```
 
+If a transfer between paired devices is interrupted, run the same command again
+and it continues where it stopped.
+
 `allay nearby` lists what can be found on this network, `allay devices` lists
 paired devices and `allay forget <name>` removes one. Keys
 and the device list are kept in `~/.local/share/allay` (or `$ALLAY_HOME`).
@@ -59,8 +62,8 @@ Current limits:
 - A receiver announces the devices it was paired with when it started.
 - A firewall on the receiver must allow TCP port 47657, and UDP 5353 for
   automatic discovery.
-- Interrupted transfers start again from the beginning. If the receiver is
-  killed outright, a hidden `.allay-partial-*` folder may remain.
+- Only transfers between paired devices can be resumed. Until then, or for 7
+  days, the received part sits in a hidden `.allay-partial-*` folder.
 
 ## Planned for 1.0
 
