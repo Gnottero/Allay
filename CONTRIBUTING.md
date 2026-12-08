@@ -23,6 +23,8 @@ cargo test --workspace --locked
 ./scripts/check-size.sh
 ```
 
+The tests start a private D-Bus bus, so they need `dbus-daemon` installed.
+
 ## Rules
 
 - `allay-proto` and `allay-core` contain no platform code.

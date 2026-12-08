@@ -1,11 +1,14 @@
 //! End-to-end tests of the `allay` binary. Each simulated device has its own
 //! state folder, so the real one is never touched.
 
+mod desktop;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Output, Stdio};
 
+use desktop::Desktop;
 use tempfile::TempDir;
 
 struct Device(TempDir);
@@ -20,6 +23,8 @@ impl Device {
         command.env("ALLAY_HOME", self.0.path());
         // Tests must not announce themselves on the real network.
         command.env("ALLAY_DISCOVERY", "off");
+        // Nor show notifications on the real desktop.
+        command.env("ALLAY_NOTIFICATIONS", "off");
         command
     }
 
@@ -54,9 +59,13 @@ struct Process {
 
 impl Process {
     fn start(device: &Device, args: &[&str]) -> Self {
-        let mut child = device
-            .command()
-            .args(args)
+        let mut command = device.command();
+        command.args(args);
+        Self::spawn(command)
+    }
+
+    fn spawn(mut command: Command) -> Self {
+        let mut child = command
             .args(["--port", "0"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -97,6 +106,13 @@ impl Process {
     fn answer(&mut self, answer: &str) {
         let mut stdin = self.child.stdin.take().unwrap();
         stdin.write_all(answer.as_bytes()).unwrap();
+    }
+
+    /// Stops it as the system would.
+    fn terminate(&mut self) {
+        let pid = self.child.id().to_string();
+        assert!(Command::new("kill").arg(pid).status().unwrap().success());
+        assert!(self.succeeded());
     }
 
     fn succeeded(&mut self) -> bool {
@@ -552,4 +568,122 @@ fn works_without_a_runtime_folder() {
         .unwrap();
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(said.contains("not running"), "{said}");
+}
+
+/// A service whose notifications go to `desktop`.
+fn daemon_on(desktop: &Desktop, device: &Device, dir: &Path) -> Process {
+    let mut command = device.command();
+    command
+        .env_remove("ALLAY_NOTIFICATIONS")
+        .env("DBUS_SESSION_BUS_ADDRESS", &desktop.address)
+        .args(["daemon", "--dir", dir.to_str().unwrap()]);
+    Process::spawn(command)
+}
+
+#[test]
+fn guests_can_be_answered_from_the_notification() {
+    let desktop = Desktop::start();
+    let receiver = Device::new();
+    let guest = Device::new();
+    let source = TempDir::new().unwrap();
+    let file = source.path().join("<b>&\u{202e}.txt");
+    fs::write(&file, "hello").unwrap();
+    let dest = TempDir::new().unwrap();
+    let service = daemon_on(&desktop, &receiver, dest.path());
+    let print = fingerprint(&receiver);
+    let pin = ["--fingerprint", print.as_str()];
+
+    // A stranger who is turned away unasked shows nothing: the next
+    // notification is about the request below.
+    assert!(!guest.send(&service, &pin, &file).status.success());
+    assert!(receiver.run(&["visible"]).status.success());
+
+    let mut sending = offer(&guest, &service, &pin, &file);
+    let asked = desktop.shown();
+    assert_eq!(asked.summary, "Incoming request");
+    assert!(asked.body.contains("&lt;b&gt;&amp;.txt"), "{}", asked.body);
+    assert!(asked.body.contains("allay accept 1"), "{}", asked.body);
+    assert_eq!(
+        asked.actions,
+        ["allay.reject", "Reject", "allay.accept", "Accept"]
+    );
+    // Neither a click on the notification itself nor one on another is an
+    // answer.
+    desktop.click(asked.id, "default");
+    desktop.click(asked.id + 100, "allay.accept");
+    desktop.click(asked.id, "allay.reject");
+    assert!(!sending.wait().unwrap().success());
+    assert_eq!(desktop.closed(), asked.id);
+    assert_eq!(entries(dest.path()), 0);
+
+    let mut sending = offer(&guest, &service, &pin, &file);
+    let asked = desktop.shown();
+    desktop.click(asked.id, "allay.accept");
+    assert!(sending.wait().unwrap().success());
+    assert_eq!(desktop.closed(), asked.id);
+    assert_eq!(desktop.shown().summary, "Files received");
+    assert_eq!(entries(dest.path()), 1);
+}
+
+#[test]
+fn notifications_follow_answers_given_elsewhere() {
+    let desktop = Desktop::start();
+    let receiver = Device::new();
+    let guest = Device::new();
+    let (_source, folder) = sample();
+    let dest = TempDir::new().unwrap();
+    let mut service = daemon_on(&desktop, &receiver, dest.path());
+    let print = fingerprint(&receiver);
+    let pin = ["--fingerprint", print.as_str()];
+    assert!(receiver.run(&["visible"]).status.success());
+
+    // A guest who left before being let in: the transfer fails, and says so.
+    let mut sending = offer(&guest, &service, &pin, &folder);
+    let asked = desktop.shown();
+    sending.kill().unwrap();
+    sending.wait().unwrap();
+    assert!(receiver.run(&["accept", "1"]).status.success());
+    assert_eq!(desktop.closed(), asked.id);
+    assert_eq!(desktop.shown().summary, "Transfer failed");
+
+    // Stopping the service takes away what still asks.
+    let mut sending = offer(&guest, &service, &pin, &folder);
+    let asked = desktop.shown();
+    service.terminate();
+    assert_eq!(desktop.closed(), asked.id);
+    assert!(!sending.wait().unwrap().success());
+}
+
+#[test]
+fn the_notification_server_may_start_after_the_service() {
+    let mut desktop = Desktop::without_server();
+    let receiver = Device::new();
+    let guest = Device::new();
+    let (_source, folder) = sample();
+    let dest = TempDir::new().unwrap();
+    let service = daemon_on(&desktop, &receiver, dest.path());
+    assert!(receiver.run(&["visible"]).status.success());
+    desktop.serve();
+
+    let print = fingerprint(&receiver);
+    let mut sending = offer(&guest, &service, &["--fingerprint", &print], &folder);
+    let asked = desktop.shown();
+    desktop.click(asked.id, "allay.accept");
+    assert!(sending.wait().unwrap().success());
+}
+
+#[test]
+fn text_is_announced_without_its_markup() {
+    let desktop = Desktop::start();
+    let (receiver, sender) = paired();
+    let dest = TempDir::new().unwrap();
+    let service = daemon_on(&desktop, &receiver, dest.path());
+
+    let text = "<a href=\"file:///\">here</a>";
+    let out = sender.run(&["send", &service.address, "--text", text]);
+    assert!(out.status.success(), "{out:?}");
+    let note = desktop.shown();
+    assert_eq!(note.summary, "Text received");
+    assert!(note.actions.is_empty());
+    assert!(note.body.contains("&lt;a href=&quot;file:///&quot;&gt;"));
 }
