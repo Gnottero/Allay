@@ -1,0 +1,22 @@
+# Wisp
+
+Send files, folders and text between your Android phone and Linux computers,
+nearby or far away. Written in Rust to stay small and fast.
+
+> **Status: early development.** There is nothing to install yet.
+
+## Planned for 1.0
+
+- Files and folders, with resume after interruption
+- Text and links
+- Automatic discovery on the local network
+- Long distance over a VPN you already use (Tailscale, WireGuard, ...)
+- Offline transfer with no shared network
+- Encrypted, with paired devices and approved guests
+- On Android, a Quick Settings toggle and share-sheet targets
+- On Linux, a small background service with notifications and tray
+
+## Licence
+
+Licensed under either [Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at
+your option.
