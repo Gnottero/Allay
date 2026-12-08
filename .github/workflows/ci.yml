@@ -29,6 +29,9 @@ jobs:
         run: cargo test --workspace --locked
       - name: Binary size
         run: ./scripts/check-size.sh
+      # Shared runners are noisy, so the floor is below the 500 MB/s target.
+      - name: Loopback throughput and memory
+        run: MIN_MBPS=200 ./scripts/bench-loopback.sh
 
   deny:
     name: deny
