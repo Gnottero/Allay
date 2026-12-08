@@ -3,7 +3,7 @@
 use std::pin::pin;
 use std::time::Duration;
 
-use allay_proto::{HEADER_LEN, MAX_DATA_LEN, Message, Offer};
+use allay_proto::{HEADER_LEN, MAX_CONTROL_LEN, MAX_DATA_LEN, Message, Offer};
 use tokio::fs::File;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::time::timeout;
@@ -28,15 +28,19 @@ where
     let mut reader = Reader::new(input);
     let mut writer = Writer::new(output);
 
-    writer
-        .message(&Message::Offer(Offer {
-            sender: sender.to_owned(),
-            files: manifest.files,
-            dirs: manifest.dirs,
-            bytes: manifest.bytes,
-            names: manifest.names.clone(),
-        }))
-        .await?;
+    let offer = Message::Offer(Offer {
+        sender: sender.to_owned(),
+        files: manifest.files,
+        dirs: manifest.dirs,
+        bytes: manifest.bytes,
+        names: manifest.names.clone(),
+    });
+    if offer.encode().len() > MAX_CONTROL_LEN {
+        return Err(Error::Source(
+            "too many items to list in one offer; put them in a folder".into(),
+        ));
+    }
+    writer.message(&offer).await?;
     writer.flush().await?;
 
     match reader.message(ANSWER_TIMEOUT).await? {

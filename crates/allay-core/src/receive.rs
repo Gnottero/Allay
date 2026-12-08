@@ -1,5 +1,6 @@
 //! The receiving side.
 
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::{self, DirBuilder};
 use std::io;
@@ -127,6 +128,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Incoming<S> {
             total_files: offer.files,
         };
         let mut dirs = 0;
+        let offered: HashSet<&str> = offer.names.iter().map(String::as_str).collect();
 
         loop {
             match self.reader.message(IDLE_TIMEOUT).await? {
@@ -135,14 +137,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Incoming<S> {
                     if dirs > offer.dirs {
                         return Err(Error::Protocol("more folders than offered".into()));
                     }
-                    let path = RelPath::parse(&path)?;
+                    let path = offered_path(&path, &offered)?;
                     tokio::fs::create_dir_all(staging.0.join(path.as_str())).await?;
                 }
                 Message::File { path, size, mtime } => {
                     if done.files >= offer.files || size > offer.bytes - done.bytes {
                         return Err(Error::Protocol("more files than offered".into()));
                     }
-                    let path = RelPath::parse(&path)?;
+                    let path = offered_path(&path, &offered)?;
                     let target = staging.0.join(path.as_str());
                     if let Some(parent) = target.parent() {
                         tokio::fs::create_dir_all(parent).await?;
@@ -194,6 +196,16 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Incoming<S> {
         }
         Ok(staging.publish(dest)?)
     }
+}
+
+/// Validates a path and checks that it lies under a name the user was shown.
+fn offered_path(path: &str, offered: &HashSet<&str>) -> Result<RelPath, Error> {
+    let path = RelPath::parse(path)?;
+    let top = path.as_str().split('/').next().unwrap_or_default();
+    if !offered.contains(top) {
+        return Err(Error::Protocol("an item that was not offered".into()));
+    }
+    Ok(path)
 }
 
 /// A private folder holding a transfer in progress, removed when dropped.

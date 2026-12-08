@@ -26,7 +26,7 @@ number and an array of its fields.
 
 | # | Message | From | Fields |
 |---|---|---|---|
-| 0 | Offer | sender | sender name, file count, folder count, total bytes, first top-level names |
+| 0 | Offer | sender | sender name, file count, folder count, total bytes, all top-level names |
 | 1 | Accept | receiver | |
 | 2 | Decline | receiver | reason |
 | 3 | Dir | sender | path |
@@ -55,6 +55,9 @@ sender                      receiver
 
 Items are sent without waiting for replies, so small files cost no round trips.
 The receiver may send `Failed` at any moment after `Accept`.
+
+The names in the offer are what the user approves. Every path in `Dir` and
+`File` must start with one of them, or the receiver abandons the transfer.
 
 ## Paths
 

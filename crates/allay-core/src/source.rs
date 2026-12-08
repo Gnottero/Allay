@@ -9,9 +9,6 @@ use allay_proto::RelPath;
 
 use crate::Error;
 
-/// How many top-level names an offer lists.
-const NAMES_IN_OFFER: usize = 5;
-
 #[derive(Debug)]
 pub(crate) enum Kind {
     Dir,
@@ -72,9 +69,7 @@ pub fn scan(sources: &[PathBuf]) -> Result<Manifest, Error> {
                 source.display()
             )));
         }
-        if manifest.names.len() < NAMES_IN_OFFER {
-            manifest.names.push(name);
-        }
+        manifest.names.push(name);
         manifest.add(source.clone(), path, &meta)?;
     }
 

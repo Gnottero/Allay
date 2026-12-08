@@ -22,7 +22,7 @@ pub struct Offer {
     /// Total size of all files.
     #[n(3)]
     pub bytes: u64,
-    /// Names of the first few top-level items, for display only.
+    /// Names of every top-level item. Binding: nothing outside them may follow.
     #[n(4)]
     pub names: Vec<String>,
 }

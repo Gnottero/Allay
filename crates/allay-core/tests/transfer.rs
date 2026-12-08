@@ -183,7 +183,7 @@ fn offer(files: u64, bytes: u64) -> Message {
         files,
         dirs: 0,
         bytes,
-        names: vec![],
+        names: vec!["a".into(), "big".into()],
     })
 }
 
@@ -240,6 +240,34 @@ fn rejects_hostile_paths() {
         let error = attack(offer(0, 0), vec![Ok(Message::Dir { path: path.into() })]);
         assert!(matches!(error, Error::Protocol(_)), "{path:?}: {error}");
     }
+}
+
+#[test]
+fn rejects_items_that_were_not_offered() {
+    for path in [".bash_profile", "ab", "other/a"] {
+        let error = attack(offer(1, 0), vec![Ok(file(path, 0))]);
+        assert!(matches!(error, Error::Protocol(_)), "{path:?}: {error}");
+        let error = attack(offer(0, 0), vec![Ok(Message::Dir { path: path.into() })]);
+        assert!(matches!(error, Error::Protocol(_)), "{path:?}: {error}");
+    }
+}
+
+#[test]
+fn explains_when_the_offer_is_too_large() {
+    let source = TempDir::new().unwrap();
+    let sources: Vec<PathBuf> = (0..300)
+        .map(|i| source.path().join(format!("{i:0>250}")))
+        .collect();
+    for path in &sources {
+        fs::write(path, "").unwrap();
+    }
+    let manifest = scan(&sources).unwrap();
+
+    let sent = run(async {
+        let (near, _far) = duplex(1024);
+        send(near, "test", &manifest, |_| {}).await
+    });
+    assert!(matches!(sent, Err(Error::Source(_))));
 }
 
 #[test]
