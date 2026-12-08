@@ -14,7 +14,8 @@ workspace = true
 [dependencies]
 allay-proto = { path = "../allay-proto" }
 blake3 = "1"
-rustix = { version = "1", features = ["fs"] }
+minicbor = { version = "2", features = ["alloc", "derive"] }
+rustix = { version = "1", features = ["fs", "rand"] }
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "time"] }
 

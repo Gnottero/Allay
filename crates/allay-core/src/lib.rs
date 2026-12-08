@@ -1,19 +1,24 @@
-//! The Allay engine: sending and receiving files over any byte stream.
+//! The Allay engine: transfers, pairing and trusted devices.
 //!
 //! The transport is chosen by the caller, so this crate runs the same over TLS,
 //! over an in-memory pipe in tests, or over whatever comes later.
 
 mod error;
+mod pairing;
+mod random;
 mod receive;
 mod send;
 mod source;
+mod store;
 mod wire;
 
 pub use allay_proto::Offer;
 pub use error::Error;
+pub use pairing::{Pairing, PeerDetails, Session, pair_as_initiator, pair_as_responder};
 pub use receive::{Incoming, receive_offer};
 pub use send::send;
 pub use source::{Manifest, Skipped, scan};
+pub use store::{Device, Store};
 
 use std::time::Duration;
 

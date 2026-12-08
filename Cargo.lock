@@ -20,6 +20,7 @@ version = "0.0.0"
 dependencies = [
  "allay-proto",
  "blake3",
+ "minicbor",
  "rustix",
  "tempfile",
  "thiserror",
