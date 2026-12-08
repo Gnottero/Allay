@@ -1,6 +1,6 @@
 [package]
-name = "wisp-core"
-description = "Wisp transfer engine, pairing, trust and history"
+name = "allay-net"
+description = "Allay transport, discovery and address book"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

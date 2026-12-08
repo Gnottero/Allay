@@ -1,4 +1,4 @@
-# Wisp
+# Allay
 
 Send files, folders and text between your Android phone and Linux computers,
 nearby or far away. Written in Rust to stay small and fast.
@@ -25,7 +25,7 @@ You need [rustup](https://rustup.rs); it installs the pinned toolchain itself.
 
 ```sh
 cargo build --release
-./target/release/wisp --version
+./target/release/allay --version
 ```
 
 ## Licence

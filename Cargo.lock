@@ -3,17 +3,17 @@
 version = 4
 
 [[package]]
-name = "wisp-cli"
+name = "allay-cli"
 version = "0.0.0"
 
 [[package]]
-name = "wisp-core"
+name = "allay-core"
 version = "0.0.0"
 
 [[package]]
-name = "wisp-net"
+name = "allay-net"
 version = "0.0.0"
 
 [[package]]
-name = "wisp-proto"
+name = "allay-proto"
 version = "0.0.0"
