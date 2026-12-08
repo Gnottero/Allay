@@ -38,12 +38,17 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         Ok((kind, &self.buf))
     }
 
-    /// The next frame, which must be a control message.
-    pub(crate) async fn message(&mut self, limit: Duration) -> Result<Message, Error> {
+    /// The payload of the next frame, which must be a control frame.
+    pub(crate) async fn control(&mut self, limit: Duration) -> Result<&[u8], Error> {
         match self.frame(limit).await? {
-            (FrameKind::Control, payload) => Ok(Message::decode(payload)?),
+            (FrameKind::Control, payload) => Ok(payload),
             (FrameKind::Data, _) => Err(Error::Protocol("unexpected data".into())),
         }
+    }
+
+    /// The next frame as a transfer message.
+    pub(crate) async fn message(&mut self, limit: Duration) -> Result<Message, Error> {
+        Ok(Message::decode(self.control(limit).await?)?)
     }
 
     /// Discards input until the peer closes. Closing a socket with unread input
@@ -70,10 +75,13 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
     }
 
     pub(crate) async fn message(&mut self, message: &Message) -> Result<(), Error> {
-        let payload = message.encode();
+        self.control(&message.encode()).await
+    }
+
+    pub(crate) async fn control(&mut self, payload: &[u8]) -> Result<(), Error> {
         let head = header(FrameKind::Control, payload.len())?;
         within(IDLE_TIMEOUT, self.inner.write_all(&head)).await?;
-        within(IDLE_TIMEOUT, self.inner.write_all(&payload)).await
+        within(IDLE_TIMEOUT, self.inner.write_all(payload)).await
     }
 
     /// Writes a data frame. The first [`HEADER_LEN`] bytes of `frame` are
