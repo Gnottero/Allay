@@ -30,7 +30,7 @@ peak() {
     echo "$best"
 }
 
-"$allay" receive --once --yes --port 0 --dir "$work/out" >"$work/log" 2>&1 &
+ALLAY_HOME="$work/receiver" "$allay" receive --once --yes --port 0 --dir "$work/out" >"$work/log" 2>&1 &
 receiver=$!
 while ! grep -q '^Fingerprint: ' "$work/log"; do sleep 0.05; done
 port=$(sed -n 's/^Listening on port //p' "$work/log")
@@ -39,7 +39,7 @@ peak "$receiver" >"$work/receiver-rss" &
 sampler=$!
 
 start=$(date +%s%N)
-"$allay" send --fingerprint "$fingerprint" "127.0.0.1:$port" "$work/in/data" 2>/dev/null &
+ALLAY_HOME="$work/sender" "$allay" send --fingerprint "$fingerprint" "127.0.0.1:$port" "$work/in/data" 2>/dev/null &
 sender=$!
 sender_rss=$(peak "$sender")
 wait "$sender"

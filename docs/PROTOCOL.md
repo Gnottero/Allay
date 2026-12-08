@@ -4,10 +4,19 @@ Status: unreleased, may still change without notice.
 
 ## Transport
 
-TCP, by default on port 47657, secured with TLS 1.3. The ALPN identifier is
-`allay/1`. The receiver presents a self-signed certificate; the sender accepts
-it only if the SHA-256 hash of its public key (SubjectPublicKeyInfo) matches
-the expected fingerprint. One connection carries one transfer.
+TCP, by default on port 47657, secured with TLS 1.3. **Both ends present a
+self-signed certificate** and prove they hold its key. No certificate authority
+is involved. A device is identified by its fingerprint, the SHA-256 hash of its
+public key (SubjectPublicKeyInfo). What a fingerprint is trusted for is decided
+by each side:
+
+- A sender continues only if the receiver is paired, or has the fingerprint the
+  user supplied.
+- A receiver accepts a paired sender without asking. Others are refused, unless
+  it was made visible, and then a person decides.
+
+The ALPN identifier names the protocol: `allay/1` for transfers and
+`allay-pair/1` for pairing. A connection carries one of either.
 
 ## Frames
 
@@ -64,3 +73,29 @@ The names in the offer are what the user approves. Every path in `Dir` and
 Paths are UTF-8, relative, with `/` separators. A receiver rejects empty, `.`
 and `..` components, control characters, names over 255 bytes, paths over 4096
 bytes and more than 64 components. Symbolic links are not transferred.
+
+## Pairing
+
+Frames as above, control kind only, with a separate set of messages. A is the
+device that connected, B the one that accepted.
+
+| # | Message | From | Fields |
+|---|---|---|---|
+| 0 | Commit | A | H(Na) |
+| 1 | Nonce | B | Nb |
+| 2 | Reveal | A | Na |
+| 3 | Confirm | both | whether the person saw matching codes |
+| 4 | Details | both | device name, discovery key |
+
+B aborts if Na does not match the commitment. Both then show the code and send
+`Confirm`. `Details` is sent only by a side that has received a positive
+`Confirm`, and a device is remembered only once the peer's `Details` arrive.
+
+All hashes are BLAKE3 in key derivation mode:
+
+- H(Na): context `allay 1 pairing commitment`, input Na.
+- Code: context `allay 1 pairing code`, input `E || fpA || fpB || Na || Nb`.
+  The first 8 bytes, as a big-endian integer, modulo 1,000,000.
+
+E is 32 bytes of TLS exporter output with label `EXPORTER-allay-pairing` and no
+context. Na and Nb are 32 random bytes.
