@@ -89,6 +89,19 @@ This lists your paired devices in `rofi`, `fuzzel`, `wofi` or a `zenity` dialog
 (the first one installed; on GNOME, `zenity`) and sends to the one you choose. The outcome also arrives as a
 notification, so no terminal is needed.
 
+A tiling window manager tiles the `zenity` dialog like any window, and a program
+cannot ask otherwise. To float it, add a rule for its title:
+
+```lua
+-- Hyprland, Lua configuration
+hl.window_rule({ match = { title = "^Send with Allay$" }, float = true, center = true })
+```
+
+```
+# Sway
+for_window [title="^Send with Allay$"] floating enable
+```
+
 For a "Send with Allay" entry in your file manager's context menu, install the
 program, then the entry. Run these in the source folder, after building:
 
