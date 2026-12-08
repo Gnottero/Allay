@@ -167,6 +167,12 @@ impl Desktop {
             .expect("expected something from the service")
     }
 
+    /// Whether nothing more has happened. Only meaningful once whatever could
+    /// have caused it has exited.
+    pub fn is_quiet(&self) -> bool {
+        self.events.try_recv().is_err()
+    }
+
     pub fn shown(&self) -> Note {
         match self.next() {
             Event::Shown(note) => note,

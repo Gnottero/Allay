@@ -79,6 +79,28 @@ for each waiting request.
 
 Set `ALLAY_NOTIFICATIONS=off` or `ALLAY_TRAY=off` to run without either.
 
+### Send from the desktop
+
+```sh
+allay send --pick report.pdf photos/
+```
+
+This lists your paired devices in `rofi`, `fuzzel` or `wofi` (the first one
+installed) and sends to the one you choose. The outcome also arrives as a
+notification, so no terminal is needed.
+
+For a "Send with Allay" entry in Dolphin's context menu, install the program
+where your session finds it, and the entry beside it. Run this in the source
+folder, after building:
+
+```sh
+install -Dm755 target/release/allay ~/.local/bin/allay
+install -Dm755 dist/allay-dolphin.desktop ~/.local/share/kio/servicemenus/allay.desktop
+```
+
+`~/.local/bin` must be on your `PATH`. The entry must stay executable, or Dolphin
+refuses to run it.
+
 ### Without pairing
 
 Start the receiver with `--visible`, which for 10 minutes asks you about offers
@@ -88,7 +110,7 @@ from unpaired devices. The sender passes the fingerprint the receiver printed:
 allay send --fingerprint <fingerprint> 192.168.1.20 report.pdf
 ```
 
-If a transfer between paired devices is interrupted, run the same command again
+If a transfer between paired devices is interrupted, send the same thing again
 and it continues where it stopped.
 
 `allay nearby` lists what can be found on this network, `allay devices` lists

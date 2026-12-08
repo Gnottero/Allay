@@ -128,6 +128,14 @@ impl Notifications {
         }
     }
 
+    /// Waits until everything told has been shown, for a program about to exit.
+    pub async fn finish(self) {
+        if let Some((commands, task)) = self.task {
+            drop(commands);
+            let _ = timeout(PATIENCE, task).await;
+        }
+    }
+
     fn send(&self, command: Command) {
         if let Some((commands, _)) = &self.task {
             let _ = commands.try_send(command);

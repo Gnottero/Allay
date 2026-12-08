@@ -20,6 +20,8 @@ Usage:
   allay receive [--dir DIR] [--port PORT] [--visible] [--once] [--yes]
   allay send [--fingerprint HEX] TO PATH...
   allay send [--fingerprint HEX] TO --text TEXT
+  allay send --pick PATH...         Choose the paired device in a launcher
+  allay send --pick --text TEXT
 
 TO is the name of a paired device, or an ADDRESS: a host name or IP address,
 optionally followed by :PORT.
@@ -36,6 +38,7 @@ Receive options:
 Send options:
   -f, --fingerprint HEX  Send to this unpaired receiver
   -t, --text TEXT        Send a snippet of text or a link instead of files
+      --pick             Choose in rofi, fuzzel or wofi, and notify the outcome
 
   -h, --help             Print this help
   -V, --version          Print the version";
@@ -68,7 +71,8 @@ pub struct Pair {
 }
 
 pub struct Send {
-    pub to: String,
+    /// `None` means to ask with a launcher.
+    pub to: Option<String>,
     pub fingerprint: Option<Fingerprint>,
     pub content: Content,
 }
@@ -177,22 +181,29 @@ fn end(mut parser: lexopt::Parser, command: Command) -> Result<Command, lexopt::
 
 fn parse_send(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut fingerprint = None;
-    let mut to = None;
-    let mut paths: Vec<PathBuf> = Vec::new();
+    let mut pick = false;
+    // The receiver, unless picking, then the paths.
+    let mut values = Vec::new();
     let mut text = None;
 
     while let Some(arg) = parser.next()? {
         match arg {
             Short('f') | Long("fingerprint") => fingerprint = Some(parser.value()?.parse()?),
             Short('t') | Long("text") => text = Some(parser.value()?.string()?),
+            Long("pick") => pick = true,
             Short('h') | Long("help") => return Ok(Command::Help),
-            Value(value) if to.is_none() => to = Some(value.string()?),
-            Value(value) => paths.push(value.into()),
+            Value(value) => values.push(value),
             other => return Err(other.unexpected()),
         }
     }
 
-    let to = to.ok_or("missing the receiver")?;
+    let mut values = values.into_iter();
+    let to = match pick {
+        true if fingerprint.is_some() => return Err("--pick offers paired devices only".into()),
+        true => None,
+        false => Some(values.next().ok_or("missing the receiver")?.string()?),
+    };
+    let paths: Vec<PathBuf> = values.map(PathBuf::from).collect();
     let content = match text {
         Some(text) if paths.is_empty() => Content::Text(text),
         Some(_) => return Err("send either text or files".into()),

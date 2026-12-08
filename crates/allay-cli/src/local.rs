@@ -33,6 +33,12 @@ impl Local {
     }
 }
 
+/// Whether a part of the desktop integration is wanted: it is unless its
+/// variable says `off`.
+pub fn enabled(variable: &str) -> bool {
+    std::env::var_os(variable).is_none_or(|value| value != "off")
+}
+
 /// `$ALLAY_HOME`, else `allay` in the XDG data folder.
 fn state_dir() -> Result<PathBuf, Failure> {
     let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
