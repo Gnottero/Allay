@@ -1,0 +1,59 @@
+//! Stand-ins for `wl-copy` and `xdg-open`, which write down what they are given.
+
+use std::ffi::OsString;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use tempfile::TempDir;
+
+pub struct Tools(TempDir);
+
+impl Tools {
+    pub fn new() -> Self {
+        let dir = TempDir::new().unwrap();
+        let at = dir.path().display();
+        // Renamed into place, so that a half written record is never read.
+        let copy = format!(
+            "#!/bin/sh\necho \"$@\" > '{at}/copy-args'\ncat > '{at}/new'\nmv '{at}/new' '{at}/copied'\n"
+        );
+        let open = format!("#!/bin/sh\necho \"$@\" >> '{at}/opened'\n");
+        for (name, script) in [("wl-copy", copy), ("xdg-open", open)] {
+            let path = dir.path().join(name);
+            fs::write(&path, script).unwrap();
+            fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
+        }
+        Self(dir)
+    }
+
+    /// A `PATH` on which these come first.
+    pub fn path(&self) -> OsString {
+        let mut path = OsString::from(self.0.path());
+        path.push(":");
+        path.push(std::env::var_os("PATH").unwrap_or_default());
+        path
+    }
+
+    /// What was recorded under `name`, if anything.
+    pub fn record(&self, name: &str) -> Option<String> {
+        fs::read_to_string(self.0.path().join(name)).ok()
+    }
+
+    /// Waits for the record and takes it away.
+    pub fn take(&self, name: &str) -> String {
+        let started = Instant::now();
+        loop {
+            // Appended records are whole once they end with a new line.
+            let found = self
+                .record(name)
+                .filter(|record| name != "opened" || record.ends_with('\n'));
+            if let Some(record) = found {
+                fs::remove_file(self.0.path().join(name)).unwrap();
+                return record;
+            }
+            assert!(started.elapsed() < Duration::from_secs(20), "no {name}");
+            sleep(Duration::from_millis(20));
+        }
+    }
+}

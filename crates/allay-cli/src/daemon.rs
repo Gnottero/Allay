@@ -2,7 +2,7 @@
 //! socket.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, DirBuilder, File, Permissions};
 use std::net::SocketAddr;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
@@ -12,8 +12,9 @@ use std::time::Duration;
 
 use allay_core::{
     IncomingText, Offer, Request, Session, displayable, pair_as_responder, remove_stale_partials,
+    web_link,
 };
-use allay_linux::{Answer, Choice, Notifications, Pending, Snapshot, Tray};
+use allay_linux::{Choice, Notifications, Pending, ReceivedText, Snapshot, Tray};
 use allay_net::{Advertisement, Connection, Fingerprint, Listener, Purpose, local_addresses};
 use tokio::io::AsyncReadExt;
 use tokio::net::{TcpStream, UnixListener, UnixStream};
@@ -35,6 +36,8 @@ const MAX_ACTIVE: usize = 4;
 const MAX_ASKING: usize = 4;
 /// Shorter than a sender waits, so that it hears why.
 const ASK_FOR: Duration = Duration::from_secs(4 * 60);
+/// Received texts kept for copying, until the service stops.
+const MAX_TEXTS: usize = 5;
 /// How long pairing stays open.
 const PAIR_FOR: Duration = Duration::from_secs(5 * 60);
 
@@ -57,6 +60,9 @@ struct State {
     /// What waits for the user's word.
     asking: BTreeMap<u32, (Asked, oneshot::Sender<bool>)>,
     visible_until: Option<Instant>,
+    next_text: u32,
+    /// Received text and who from, the newest first.
+    texts: VecDeque<(u32, String, String)>,
     /// Where pairing connections go, while someone waits for one.
     pairing: Option<mpsc::Sender<(SocketAddr, Connection<Stream>)>>,
 }
@@ -121,7 +127,7 @@ pub async fn run(options: args::Daemon) -> Result<(), Failure> {
     println!("Listening on port {port}");
 
     let advertisement = intake::advertise(&local, port, false);
-    let (desktop, mut answers) = if enabled("ALLAY_NOTIFICATIONS") {
+    let (desktop, mut clicked) = if enabled("ALLAY_NOTIFICATIONS") {
         Notifications::start()
     } else {
         Notifications::off()
@@ -130,7 +136,7 @@ pub async fn run(options: args::Daemon) -> Result<(), Failure> {
         folder: dir.display().to_string(),
         ..Snapshot::default()
     };
-    let (tray, mut choices) = if enabled("ALLAY_TRAY") {
+    let (tray, mut picked) = if enabled("ALLAY_TRAY") {
         Tray::start(snapshot)
     } else {
         Tray::off()
@@ -161,16 +167,8 @@ pub async fn run(options: args::Daemon) -> Result<(), Failure> {
                     }
                     Arrival::Pairing(address, connection) => daemon.route(address, *connection),
                 },
-                Some(Answer { request, accept }) = answers.recv() => {
-                    // It may have been answered or given up meanwhile.
-                    daemon.answer(request, accept);
-                }
-                Some(choice) = choices.recv() => match choice {
-                    Choice::Answer(Answer { request, accept }) => {
-                        daemon.answer(request, accept);
-                    }
-                    Choice::Visible(on) => daemon.set_visible(on),
-                },
+                Some(choice) = clicked.recv() => daemon.choose(choice),
+                Some(choice) = picked.recv() => daemon.choose(choice),
                 client = control.accept() => {
                     spawn_local(Rc::clone(&daemon).obey(client?.0));
                 }
@@ -305,7 +303,17 @@ impl Daemon {
                 details: asked.details.clone(),
             })
             .collect();
+        let texts = state
+            .texts
+            .iter()
+            .map(|(text, from, words)| ReceivedText {
+                text: *text,
+                title: format!("{from}: {}", words.trim()),
+                link: web_link(words).is_some(),
+            })
+            .collect();
         self.tray.show(Snapshot {
+            texts,
             folder: self.dir.display().to_string(),
             visible_until: state.visible_until.map(Instant::into_std),
             waiting,
@@ -415,9 +423,72 @@ impl Daemon {
         let text = incoming.accept().await;
         println!("{from} says:");
         println!("{}", displayable(&text));
-        self.desktop
-            .tell("Text received", format!("From {from}:\n{text}"));
+        self.keep(from, text);
         Ok(())
+    }
+
+    /// Announces received text and keeps it for copying. Nothing is copied or
+    /// opened until the user says so.
+    fn keep(&self, from: String, text: String) {
+        let body = format!("From {from}:\n{text}");
+        let link = web_link(&text).is_some();
+        let (id, dropped) = {
+            let mut state = self.state.borrow_mut();
+            state.next_text += 1;
+            let id = state.next_text;
+            state.texts.push_front((id, from, text));
+            let full = state.texts.len() > MAX_TEXTS;
+            let dropped = full.then(|| state.texts.pop_back()).flatten();
+            (id, dropped)
+        };
+        if let Some((old, ..)) = dropped {
+            self.desktop.forget(old);
+        }
+        self.desktop.text(id, body, link);
+        self.refresh_tray();
+    }
+
+    /// Does what was chosen in a notification or in the tray.
+    fn choose(self: &Rc<Self>, choice: Choice) {
+        match choice {
+            // It may have been answered or given up meanwhile.
+            Choice::Answer { request, accept } => {
+                self.answer(request, accept);
+            }
+            Choice::Visible(on) => self.set_visible(on),
+            Choice::Copy(text) => self.act(text, false),
+            Choice::Open(text) => self.act(text, true),
+        }
+    }
+
+    /// Copies a received text, or opens it if it is a web link.
+    fn act(self: &Rc<Self>, id: u32, open: bool) {
+        let state = self.state.borrow();
+        let Some((.., text)) = state.texts.iter().find(|(kept, ..)| *kept == id) else {
+            return;
+        };
+        let (failed, wanted) = if open {
+            // Checked again here, where it matters.
+            let Some(link) = web_link(text) else {
+                return;
+            };
+            ("Could not open the link", link.to_owned())
+        } else {
+            // What was shown is what gets pasted: no hidden control characters.
+            ("Could not copy", displayable(text))
+        };
+        let daemon = Rc::clone(self);
+        spawn_local(async move {
+            let done = if open {
+                allay_linux::open(wanted).await
+            } else {
+                allay_linux::copy(wanted).await
+            };
+            if let Err(error) = done {
+                eprintln!("{failed}: {error}");
+                daemon.desktop.tell(failed, error);
+            }
+        });
     }
 
     /// Waits for the user to decide. The error says why the answer is no.

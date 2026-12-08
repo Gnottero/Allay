@@ -24,7 +24,7 @@ pub use send::send;
 pub use source::{Manifest, Skipped, scan};
 pub use staging::remove_stale_partials;
 pub use store::{Device, Store};
-pub use text::{IncomingText, displayable, send_text};
+pub use text::{IncomingText, displayable, send_text, web_link};
 
 use std::time::Duration;
 

@@ -3,6 +3,8 @@
 //! Everything shown may hold words chosen by a peer. They go only in the body,
 //! which is cleaned, shortened and, if the server reads markup, escaped here, so
 //! that callers cannot forget to. Summaries are fixed text for the same reason.
+//! Some servers also offer to open the links they find in a body, so only web
+//! links are left for them to find.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -15,6 +17,8 @@ use tokio::time::timeout;
 use zbus::zvariant::Value;
 use zbus::{Connection, Proxy, proxy::SignalStream};
 
+use crate::Choice;
+
 /// Characters of a body that are shown.
 const MAX_BODY: usize = 400;
 /// How long the notification server may take, which includes starting it.
@@ -26,14 +30,14 @@ const QUEUE: usize = 64;
 // invoke. Reject comes first, for menus that select the first entry.
 const REJECT: &str = "allay.reject";
 const ACCEPT: &str = "allay.accept";
+const COPY: &str = "allay.copy";
+const OPEN: &str = "allay.open";
 
-/// A button was chosen on a request's notification.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Answer {
-    /// The number the request was shown with.
-    pub request: u32,
-    /// Whether it was Accept.
-    pub accept: bool,
+/// What a notification with buttons is about.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum About {
+    Request(u32),
+    Text(u32),
 }
 
 enum Command {
@@ -44,6 +48,14 @@ enum Command {
     },
     Withdraw {
         request: u32,
+    },
+    Text {
+        text: u32,
+        body: String,
+        link: bool,
+    },
+    Forget {
+        text: u32,
     },
     Tell {
         summary: &'static str,
@@ -59,12 +71,12 @@ pub struct Notifications {
 }
 
 impl Notifications {
-    /// Connects in the background. Answers arrive on the returned channel.
-    pub fn start() -> (Self, mpsc::Receiver<Answer>) {
+    /// Connects in the background. Choices arrive on the returned channel.
+    pub fn start() -> (Self, mpsc::Receiver<Choice>) {
         let (commands, incoming) = mpsc::channel(QUEUE);
-        let (answers, receiver) = mpsc::channel(QUEUE);
+        let (choices, receiver) = mpsc::channel(QUEUE);
         let task = tokio::spawn(async move {
-            if let Err(error) = serve(incoming, answers).await {
+            if let Err(error) = serve(incoming, choices).await {
                 eprintln!("no notifications: {error}");
             }
         });
@@ -75,7 +87,7 @@ impl Notifications {
     }
 
     /// Shows nothing.
-    pub fn off() -> (Self, mpsc::Receiver<Answer>) {
+    pub fn off() -> (Self, mpsc::Receiver<Choice>) {
         (Self::default(), mpsc::channel(1).1)
     }
 
@@ -91,6 +103,16 @@ impl Notifications {
     /// Takes a request's notification away, as it no longer waits.
     pub fn withdraw(&self, request: u32) {
         self.send(Command::Withdraw { request });
+    }
+
+    /// Announces received text, with Copy, and Open if it is a web link.
+    pub fn text(&self, text: u32, body: String, link: bool) {
+        self.send(Command::Text { text, body, link });
+    }
+
+    /// Takes away the notification of a text that is no longer kept.
+    pub fn forget(&self, text: u32) {
+        self.send(Command::Forget { text });
     }
 
     /// Announces something that needs no answer.
@@ -115,7 +137,7 @@ impl Notifications {
 
 async fn serve(
     mut commands: mpsc::Receiver<Command>,
-    answers: mpsc::Sender<Answer>,
+    choices: mpsc::Sender<Choice>,
 ) -> zbus::Result<()> {
     let connection = Connection::session().await?;
     let server = Proxy::new(
@@ -127,8 +149,8 @@ async fn serve(
     .await?;
     // Before anything is shown, so that no click is missed.
     let mut clicks: SignalStream = server.receive_signal("ActionInvoked").await?;
-    // The server's number of each notification still asking, to ours.
-    let mut asking = HashMap::new();
+    // The server's number of each notification with buttons, to what it is about.
+    let mut buttons = HashMap::new();
 
     loop {
         tokio::select! {
@@ -138,11 +160,26 @@ async fn serve(
                     let actions = [REJECT, "Reject", ACCEPT, "Accept"];
                     let expire = i32::try_from(open_for.as_millis()).unwrap_or(0);
                     if let Some(id) = show(&server, "Incoming request", &body, &actions, expire).await {
-                        asking.insert(id, request);
+                        buttons.insert(id, About::Request(request));
                     }
                 }
                 Some(Command::Withdraw { request }) => {
-                    for id in take(&mut asking, request) {
+                    for id in take(&mut buttons, About::Request(request)) {
+                        close(&server, id).await;
+                    }
+                }
+                Some(Command::Text { text, body, link }) => {
+                    let mut actions = vec![COPY, "Copy"];
+                    if link {
+                        actions.extend([OPEN, "Open"]);
+                    }
+                    let shown = show(&server, "Text received", &short(&body), &actions, -1).await;
+                    if let Some(id) = shown {
+                        buttons.insert(id, About::Text(text));
+                    }
+                }
+                Some(Command::Forget { text }) => {
+                    for id in take(&mut buttons, About::Text(text)) {
                         close(&server, id).await;
                     }
                 }
@@ -156,31 +193,34 @@ async fn serve(
                 let Ok((id, action)) = click.body().deserialize::<(u32, String)>() else {
                     continue;
                 };
-                // Other programs' notifications are reported here too.
-                let accept = match action.as_str() {
-                    ACCEPT => true,
-                    REJECT => false,
+                // Other programs' notifications are reported here too. Entries
+                // are kept after a click: not every server closes what was
+                // clicked, and text can be copied again.
+                let Some(&about) = buttons.get(&id) else {
+                    continue;
+                };
+                let choice = match (about, action.as_str()) {
+                    (About::Request(request), ACCEPT) => Choice::Answer { request, accept: true },
+                    (About::Request(request), REJECT) => Choice::Answer { request, accept: false },
+                    (About::Text(text), COPY) => Choice::Copy(text),
+                    (About::Text(text), OPEN) => Choice::Open(text),
                     _ => continue,
                 };
-                // Kept, so that the withdrawal that follows closes it: not
-                // every server does that by itself.
-                if let Some(&request) = asking.get(&id) {
-                    let _ = answers.send(Answer { request, accept }).await;
-                }
+                let _ = choices.send(choice).await;
             }
         }
     }
 
-    for id in asking.into_keys() {
+    for id in buttons.into_keys() {
         close(&server, id).await;
     }
     Ok(())
 }
 
-/// Removes and returns the server's numbers for `request`.
-fn take(asking: &mut HashMap<u32, u32>, request: u32) -> Vec<u32> {
-    asking
-        .extract_if(|_, ours| *ours == request)
+/// Removes and returns the server's numbers of what is about `this`.
+fn take(buttons: &mut HashMap<u32, About>, this: About) -> Vec<u32> {
+    buttons
+        .extract_if(|_, about| *about == this)
         .map(|(id, _)| id)
         .collect()
 }
@@ -235,11 +275,29 @@ async fn close(server: &Proxy<'_>, id: u32) {
 /// Drops control and reordering characters, and cuts what is too long. Done
 /// before escaping, so that no entity is cut in half.
 fn short(body: &str) -> String {
-    let body = displayable(body);
+    let body = unlinked(&displayable(body));
     match body.char_indices().nth(MAX_BODY) {
         Some((end, _)) => format!("{}…", &body[..end]),
         None => body,
     }
+}
+
+/// Keeps a server from taking anything but a web address for a link, by putting
+/// an invisible joiner after the colon of the schemes servers look for.
+fn unlinked(text: &str) -> String {
+    const SCHEMES: [&str; 5] = ["file:", "ftp:", "ftps:", "mailto:", "news:"];
+    // Lowercasing ASCII leaves every position where it was.
+    let lower = text.to_ascii_lowercase();
+    let mut colons: Vec<usize> = SCHEMES
+        .iter()
+        .flat_map(|scheme| lower.match_indices(scheme).map(|(at, _)| at + scheme.len()))
+        .collect();
+    colons.sort_unstable();
+    let mut out = text.to_owned();
+    for at in colons.into_iter().rev() {
+        out.insert(at, '\u{2060}');
+    }
+    out
 }
 
 fn escape(text: &str) -> String {
@@ -266,6 +324,14 @@ mod tests {
         assert_eq!(
             escape(&short("<a href=\"x\">'&'</a>\u{202e}\x1b")),
             "&lt;a href=&quot;x&quot;&gt;&apos;&amp;&apos;&lt;/a&gt;"
+        );
+    }
+
+    #[test]
+    fn only_web_addresses_stay_links() {
+        assert_eq!(
+            unlinked("FILE:///x mailto:a@b https://c.org sftp://d"),
+            "FILE:\u{2060}///x mailto:\u{2060}a@b https://c.org sftp:\u{2060}//d"
         );
     }
 

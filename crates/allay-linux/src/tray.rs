@@ -13,7 +13,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
-use crate::Answer;
+use crate::Choice;
 
 /// Characters of a menu entry that are shown.
 const MAX_LABEL: usize = 70;
@@ -29,6 +29,19 @@ pub struct Snapshot {
     pub visible_until: Option<Instant>,
     /// What waits for an answer.
     pub waiting: Vec<Pending>,
+    /// Received text still at hand, the newest first.
+    pub texts: Vec<ReceivedText>,
+}
+
+/// Received text that can be copied.
+#[derive(Debug, Clone)]
+pub struct ReceivedText {
+    /// The number it is chosen by.
+    pub text: u32,
+    /// Who sent it and how it begins.
+    pub title: String,
+    /// Whether it is a web link, which can be opened.
+    pub link: bool,
 }
 
 /// A request waiting for an answer.
@@ -40,15 +53,6 @@ pub struct Pending {
     pub title: String,
     /// More to read before deciding.
     pub details: Vec<String>,
-}
-
-/// Something chosen in the menu.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Choice {
-    /// Accept or Reject on a waiting request.
-    Answer(Answer),
-    /// The visibility switch.
-    Visible(bool),
 }
 
 /// The icon, updated without ever making the caller wait. Without a session bus
@@ -139,24 +143,38 @@ impl Icon {
         }
     }
 
+    fn received(received: &ReceivedText) -> MenuItem<Self> {
+        let text = received.text;
+        let mut submenu = vec![Self::button("Copy", Choice::Copy(text))];
+        if received.link {
+            submenu.push(Self::button("Open", Choice::Open(text)));
+        }
+        SubMenu {
+            label: label(&received.title),
+            submenu,
+            ..Default::default()
+        }
+        .into()
+    }
+
+    fn button(words: &str, choice: Choice) -> MenuItem<Self> {
+        StandardItem {
+            label: words.into(),
+            activate: Box::new(move |icon: &mut Self| icon.choose(choice)),
+            ..Default::default()
+        }
+        .into()
+    }
+
     /// A submenu, so that answering takes a second, deliberate click.
     fn request(pending: &Pending) -> MenuItem<Self> {
         let request = pending.request;
-        let button = |text: &str, accept| {
-            StandardItem {
-                label: text.into(),
-                activate: Box::new(move |icon: &mut Self| {
-                    icon.choose(Choice::Answer(Answer { request, accept }));
-                }),
-                ..Default::default()
-            }
-            .into()
-        };
         let mut submenu: Vec<MenuItem<Self>> = pending.details.iter().map(|d| text(d)).collect();
         submenu.push(MenuItem::Separator);
         // Reject first, as in the notification.
-        submenu.push(button("Reject", false));
-        submenu.push(button("Accept", true));
+        for (words, accept) in [("Reject", false), ("Accept", true)] {
+            submenu.push(Self::button(words, Choice::Answer { request, accept }));
+        }
         SubMenu {
             label: label(&pending.title),
             submenu,
@@ -215,6 +233,11 @@ impl ksni::Tray for Icon {
         ];
         if !self.shown.waiting.is_empty() {
             menu.extend(self.shown.waiting.iter().map(Self::request));
+            menu.push(MenuItem::Separator);
+        }
+        if !self.shown.texts.is_empty() {
+            menu.push(text("Received text"));
+            menu.extend(self.shown.texts.iter().map(Self::received));
             menu.push(MenuItem::Separator);
         }
         let left = minutes_left(self.shown.visible_until);

@@ -2,6 +2,7 @@
 //! panel, so that tests can read what would be shown and click on it.
 
 pub mod panel;
+pub mod tools;
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};

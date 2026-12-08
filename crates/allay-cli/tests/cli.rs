@@ -10,6 +10,7 @@ use std::process::{Child, ChildStdout, Command, Output, Stdio};
 
 use desktop::Desktop;
 use desktop::panel::Panel;
+use desktop::tools::Tools;
 use tempfile::TempDir;
 
 struct Device(TempDir);
@@ -686,8 +687,14 @@ fn text_is_announced_without_its_markup() {
     assert!(out.status.success(), "{out:?}");
     let note = desktop.shown();
     assert_eq!(note.summary, "Text received");
-    assert!(note.actions.is_empty());
-    assert!(note.body.contains("&lt;a href=&quot;file:///&quot;&gt;"));
+    assert_eq!(note.actions, ["allay.copy", "Copy"]);
+    // The joiner keeps the server from offering to open the file.
+    assert!(
+        note.body
+            .contains("&lt;a href=&quot;file:\u{2060}///&quot;&gt;"),
+        "{}",
+        note.body
+    );
 }
 
 /// A service whose tray icon goes to `desktop`.
@@ -765,4 +772,117 @@ fn guests_can_be_answered_from_the_tray() {
         assert_eq!(panel.status(), "Active");
     }
     assert_eq!(entries(dest.path()), 1);
+}
+
+/// A service with notifications and a tray on `desktop`, using `tools`.
+fn daemon_with_tools(desktop: &Desktop, tools: &Tools, device: &Device, dir: &Path) -> Process {
+    let mut command = device.command();
+    command
+        .env_remove("ALLAY_NOTIFICATIONS")
+        .env_remove("ALLAY_TRAY")
+        .env("DBUS_SESSION_BUS_ADDRESS", &desktop.address)
+        .env("PATH", tools.path())
+        .args(["daemon", "--dir", dir.to_str().unwrap()]);
+    Process::spawn(command)
+}
+
+fn send_text(from: &Device, to: &Process, text: &str) {
+    let out = from.run(&["send", &to.address, "--text", text]);
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
+fn received_text_is_copied_only_when_asked() {
+    let desktop = Desktop::start();
+    let tools = Tools::new();
+    let (receiver, sender) = paired();
+    let dest = TempDir::new().unwrap();
+    let service = daemon_with_tools(&desktop, &tools, &receiver, dest.path());
+    let panel = Panel::start(&desktop.address);
+
+    // It looks like an option, and carries an escape sequence.
+    send_text(&sender, &service, "-n\n\x1b[2J<b>hi</b>");
+    let note = desktop.shown();
+    assert_eq!(note.actions, ["allay.copy", "Copy"]);
+    // Nothing is copied by arriving, nor by a click on the notification itself.
+    desktop.click(note.id, "default");
+    desktop.click(note.id, "allay.open");
+    let menu = panel.menu_when(|menu| menu.find("Received text").is_some());
+    assert_eq!(tools.record("copied"), None);
+
+    desktop.click(note.id, "allay.copy");
+    assert_eq!(tools.take("copied"), "-n\n[2J<b>hi</b>");
+    assert_eq!(tools.take("copy-args"), "--type text/plain;charset=utf-8\n");
+
+    // The tray does the same, again and again.
+    let entry = menu.children.iter().find(|e| e.label.contains(": -n"));
+    let entry = entry.expect("no entry for the text");
+    assert!(entry.find("Open").is_none());
+    panel.click(entry.find("Copy").unwrap());
+    assert_eq!(tools.take("copied"), "-n\n[2J<b>hi</b>");
+    assert_eq!(tools.record("opened"), None);
+}
+
+#[test]
+fn only_web_links_can_be_opened() {
+    let desktop = Desktop::start();
+    let tools = Tools::new();
+    let (receiver, sender) = paired();
+    let dest = TempDir::new().unwrap();
+    let service = daemon_with_tools(&desktop, &tools, &receiver, dest.path());
+    let panel = Panel::start(&desktop.address);
+
+    for text in [
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "https://a.org b",
+    ] {
+        send_text(&sender, &service, text);
+        let note = desktop.shown();
+        assert_eq!(note.actions, ["allay.copy", "Copy"], "{text}");
+        // A server that reports it anyway is not obeyed.
+        desktop.click(note.id, "allay.open");
+    }
+
+    send_text(&sender, &service, "https://example.org/a?b=1&c=2\n");
+    let note = desktop.shown();
+    assert_eq!(note.actions, ["allay.copy", "Copy", "allay.open", "Open"]);
+    assert_eq!(tools.record("opened"), None);
+    desktop.click(note.id, "allay.open");
+    assert_eq!(tools.take("opened"), "https://example.org/a?b=1&c=2\n");
+
+    // Newest first, and only the link can be opened.
+    let menu = panel.menu_when(|menu| menu.find("Received text").is_some());
+    let texts: Vec<_> = menu
+        .children
+        .iter()
+        .filter(|entry| entry.find("Copy").is_some())
+        .collect();
+    assert_eq!(texts.len(), 4);
+    assert!(texts[0].label.contains("example.org"), "{texts:?}");
+    assert!(texts[1..].iter().all(|entry| entry.find("Open").is_none()));
+    panel.click(texts[0].find("Open").unwrap());
+    assert_eq!(tools.take("opened"), "https://example.org/a?b=1&c=2\n");
+}
+
+#[test]
+fn only_the_latest_texts_are_kept() {
+    let desktop = Desktop::start();
+    let tools = Tools::new();
+    let (receiver, sender) = paired();
+    let dest = TempDir::new().unwrap();
+    let service = daemon_with_tools(&desktop, &tools, &receiver, dest.path());
+
+    let first = {
+        send_text(&sender, &service, "text 0");
+        desktop.shown().id
+    };
+    for number in 1..5 {
+        send_text(&sender, &service, &format!("text {number}"));
+        desktop.shown();
+    }
+    // The sixth pushes out the first, whose buttons would no longer work.
+    send_text(&sender, &service, "text 5");
+    assert_eq!(desktop.closed(), first);
+    assert_eq!(desktop.shown().summary, "Text received");
 }
