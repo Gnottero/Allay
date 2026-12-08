@@ -7,6 +7,7 @@ name = "allay-cli"
 version = "0.0.0"
 dependencies = [
  "allay-core",
+ "allay-linux",
  "allay-net",
  "lexopt",
  "minicbor",
@@ -14,6 +15,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-rustls",
+ "zbus",
 ]
 
 [[package]]
@@ -33,6 +35,8 @@ dependencies = [
 name = "allay-linux"
 version = "0.0.0"
 dependencies = [
+ "allay-core",
+ "futures-lite",
  "futures-util",
  "ksni",
  "tokio",

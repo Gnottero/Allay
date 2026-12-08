@@ -13,6 +13,7 @@ use std::time::Duration;
 use allay_core::{
     IncomingText, Request, Session, displayable, pair_as_responder, remove_stale_partials,
 };
+use allay_linux::{Answer, Notifications};
 use allay_net::{Advertisement, Connection, Listener, Purpose, local_addresses};
 use tokio::io::AsyncReadExt;
 use tokio::net::{TcpStream, UnixListener, UnixStream};
@@ -45,6 +46,7 @@ struct Daemon {
     port: u16,
     advertisement: Option<Advertisement>,
     active: Semaphore,
+    desktop: Notifications,
     state: RefCell<State>,
 }
 
@@ -83,12 +85,18 @@ pub async fn run(options: args::Daemon) -> Result<(), Failure> {
     println!("Listening on port {port}");
 
     let advertisement = intake::advertise(&local, port, false);
+    let (desktop, mut answers) = if notifications_enabled() {
+        Notifications::start()
+    } else {
+        Notifications::off()
+    };
     let daemon = Rc::new(Daemon {
         local,
         dir,
         port,
         advertisement,
         active: Semaphore::new(MAX_ACTIVE),
+        desktop,
         state: RefCell::default(),
     });
 
@@ -107,6 +115,10 @@ pub async fn run(options: args::Daemon) -> Result<(), Failure> {
                     }
                     Arrival::Pairing(address, connection) => daemon.route(address, *connection),
                 },
+                Some(Answer { request, accept }) = answers.recv() => {
+                    // It may have been answered or given up meanwhile.
+                    daemon.answer(request, accept);
+                }
                 client = control.accept() => {
                     spawn_local(Rc::clone(&daemon).obey(client?.0));
                 }
@@ -118,11 +130,21 @@ pub async fn run(options: args::Daemon) -> Result<(), Failure> {
             }
         }
     });
-    tokio::select! {
+    let result = tokio::select! {
         result = serving => result,
         _ = terminate.recv() => Ok(()),
         _ = interrupt.recv() => Ok(()),
+    };
+    // The transfers hold on to the service until they are dropped.
+    drop(tasks);
+    if let Some(daemon) = Rc::into_inner(daemon) {
+        daemon.desktop.stop().await;
     }
+    result
+}
+
+fn notifications_enabled() -> bool {
+    std::env::var_os("ALLAY_NOTIFICATIONS").is_none_or(|value| value != "off")
 }
 
 /// Removes the socket when the service ends. The lock is held until then.
@@ -277,13 +299,33 @@ impl Daemon {
                 };
                 let _turn = self.active.acquire().await?;
                 let mut meter = None;
-                let paths = incoming
+                let stored = incoming
                     .accept(&self.dir, mine, resume_for, |progress| {
                         meter.get_or_insert_with(Meter::quiet).update(progress)
                     })
-                    .await?;
+                    .await;
+                // Only what was let in is announced, so that strangers cannot
+                // fill the screen.
+                let paths = stored.inspect_err(|error| {
+                    self.desktop
+                        .tell("Transfer failed", format!("From {from}: {error}"));
+                })?;
                 let summary = meter.map_or_else(|| size(bytes), |meter| meter.finish(bytes));
                 println!("Received {summary} from {from}");
+                let names: Vec<_> = paths
+                    .iter()
+                    .filter_map(|path| path.file_name())
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .collect();
+                self.desktop.tell(
+                    "Files received",
+                    format!(
+                        "{} from {from}: {}\nSaved in {}",
+                        size(bytes),
+                        intake::listed(&names),
+                        self.dir.display()
+                    ),
+                );
                 for path in paths {
                     println!("{}", path.display());
                 }
@@ -299,8 +341,11 @@ impl Daemon {
         address: SocketAddr,
     ) -> Result<(), Failure> {
         let from = name.unwrap_or_else(|| address.to_string());
+        let text = incoming.accept().await;
         println!("{from} says:");
-        println!("{}", displayable(&incoming.accept().await));
+        println!("{}", displayable(&text));
+        self.desktop
+            .tell("Text received", format!("From {from}:\n{text}"));
         Ok(())
     }
 
@@ -315,16 +360,24 @@ impl Daemon {
             let id = state.next_id;
             let (sender, answer) = oneshot::channel();
             println!("{what}\n  allay accept {id}, or allay reject {id}");
+            self.desktop.ask(id, what.clone(), ASK_FOR);
             state.asking.insert(id, (what, sender));
             (id, answer)
         };
         let answer = timeout(ASK_FOR, answer).await;
         self.state.borrow_mut().asking.remove(&id);
+        self.desktop.withdraw(id);
         match answer {
             Ok(Ok(true)) => Ok(()),
             Ok(Ok(false)) => Err("the receiver said no"),
             _ => Err("nobody answered"),
         }
+    }
+
+    /// Gives the user's word on a waiting request. False if none has that number.
+    fn answer(&self, id: u32, accept: bool) -> bool {
+        let asked = self.state.borrow_mut().asking.remove(&id);
+        asked.is_some_and(|(_, answer)| answer.send(accept).is_ok())
     }
 
     /// Hands a pairing connection to whoever waits for one.
@@ -368,8 +421,7 @@ impl Daemon {
             let reply = match control::read(client).await? {
                 Order::Status => Reply::Status(self.status()),
                 Order::Answer { id, accept } => {
-                    let asked = self.state.borrow_mut().asking.remove(&id);
-                    if asked.is_some_and(|(_, answer)| answer.send(accept).is_ok()) {
+                    if self.answer(id, accept) {
                         Reply::Done
                     } else {
                         let message = format!("nothing is waiting with number {id}");

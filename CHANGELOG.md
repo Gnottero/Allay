@@ -17,3 +17,5 @@ project follows [Semantic Versioning](https://semver.org).
 - `allay send <device> --text` sends a snippet or a link.
 - `allay daemon` receives in the background, controlled with `allay status`,
   `visible`, `accept` and `reject`.
+- Desktop notifications from the service: Reject and Accept for unpaired
+  devices, and news of what arrived or failed.

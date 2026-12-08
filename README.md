@@ -58,7 +58,16 @@ allay visible               # let unpaired devices ask, for 10 minutes
 allay accept 1              # or: allay reject 1
 ```
 
-Text sent to it appears in its output. `allay pair` works while it runs.
+It sends a desktop notification when something arrives or a transfer fails. A
+request from an unpaired device comes with Reject and Accept, and `allay accept`
+and `allay reject` always work too. Some notification servers, such as dunst, show
+no buttons: there, open the notification's menu of actions (in dunst, middle
+click by default, or whatever you bound to `context`). Clicking or dismissing a
+notification never accepts anything by itself.
+
+Text sent to it is shown in a notification and written to its output.
+`allay pair` works while it runs. Set `ALLAY_NOTIFICATIONS=off` to run it
+without notifications.
 
 ### Without pairing
 

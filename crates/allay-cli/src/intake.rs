@@ -5,7 +5,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use allay_core::{Offer, Request, beacon, receive_request};
+use allay_core::{Offer, Request, beacon, displayable, receive_request};
 use allay_net::{Advertisement, Connection, Fingerprint, Listener, Purpose};
 use tokio::net::TcpStream;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
@@ -156,12 +156,13 @@ pub fn describe(offer: &Offer) -> String {
         count(offer.files, "file"),
         count(offer.dirs, "folder"),
         size(offer.bytes),
-        listed(&offer.names)
+        // Names may hold characters that reorder what is read before accepting.
+        displayable(&listed(&offer.names))
     )
 }
 
 /// The first few names, and how many are left.
-fn listed(names: &[String]) -> String {
+pub fn listed(names: &[String]) -> String {
     const SHOWN: usize = 5;
     let shown = names[..names.len().min(SHOWN)].join(", ");
     match names.len().saturating_sub(SHOWN) {
