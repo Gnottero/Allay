@@ -3,7 +3,7 @@ use std::str::FromStr;
 
 /// SHA-256 hash of a public key, which identifies a device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Fingerprint(pub(crate) [u8; 32]);
+pub struct Fingerprint(pub [u8; 32]);
 
 /// Text that is not a fingerprint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

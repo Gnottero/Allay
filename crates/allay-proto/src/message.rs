@@ -87,7 +87,7 @@ pub enum Message {
 
 /// A control payload that is not a valid [`Message`].
 #[derive(Debug)]
-pub struct DecodeError(minicbor::decode::Error);
+pub struct DecodeError(pub(crate) minicbor::decode::Error);
 
 impl fmt::Display for DecodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
