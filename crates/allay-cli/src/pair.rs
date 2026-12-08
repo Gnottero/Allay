@@ -67,13 +67,13 @@ async fn complete<S: AsyncRead + AsyncWrite + Unpin>(
 ) -> Result<(), Failure> {
     println!("Code: {}", pairing.code());
     let accepted = confirm("Does the other device show the same code?").await?;
-    let discovery_key = local.store.discovery_key()?;
-    let peer = pairing.finish(accepted, &local.name, discovery_key).await?;
+    let peer = pairing.finish(accepted, &local.name).await?;
     let name = local.store.remember(Device {
         name: peer.name,
         key_hash,
-        discovery_key: peer.discovery_key,
+        their_key: peer.their_key,
         address,
+        our_key: peer.our_key,
     })?;
     println!("Paired with {name}");
     Ok(())

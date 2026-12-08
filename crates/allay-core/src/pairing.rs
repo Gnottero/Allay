@@ -35,8 +35,10 @@ pub struct Session {
 pub struct PeerDetails {
     /// Its name.
     pub name: String,
-    /// Its discovery key.
-    pub discovery_key: [u8; 32],
+    /// Key it made for this pairing, by which we can recognise it.
+    pub their_key: [u8; 32],
+    /// Key we made for this pairing and gave to it.
+    pub our_key: [u8; 32],
 }
 
 /// An exchange waiting for the person to compare codes.
@@ -147,12 +149,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Pairing<S> {
 
     /// Reports whether the codes matched and, if both sides say so, exchanges
     /// what each should remember.
-    pub async fn finish(
-        mut self,
-        accepted: bool,
-        name: &str,
-        discovery_key: [u8; 32],
-    ) -> Result<PeerDetails, Error> {
+    pub async fn finish(mut self, accepted: bool, name: &str) -> Result<PeerDetails, Error> {
         let refused = || Error::Declined("the codes were not confirmed on both devices".into());
         send(&mut self.writer, PairMessage::Confirm { accepted }).await?;
         if !accepted {
@@ -166,18 +163,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Pairing<S> {
             _ => return Err(unexpected()),
         }
 
-        let name = name.to_owned();
-        send(
-            &mut self.writer,
-            PairMessage::Details {
-                name,
-                discovery_key,
-            },
-        )
-        .await?;
+        // A key of its own for every pairing, so that forgetting one device
+        // leaves the others as they were.
+        let our_key = random()?;
+        let details = PairMessage::Details {
+            name: name.to_owned(),
+            discovery_key: our_key,
+        };
+        send(&mut self.writer, details).await?;
         let PairMessage::Details {
             name,
-            discovery_key,
+            discovery_key: their_key,
         } = receive(&mut self.reader, STEP_TIMEOUT).await?
         else {
             return Err(unexpected());
@@ -185,7 +181,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Pairing<S> {
         let _ = self.writer.close().await;
         Ok(PeerDetails {
             name: printable(&name),
-            discovery_key,
+            their_key,
+            our_key,
         })
     }
 }
