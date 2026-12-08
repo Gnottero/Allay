@@ -6,10 +6,20 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-use allay_core::{Error, receive_offer, remove_stale_partials, scan, send};
+use allay_core::{
+    Error, Incoming, Request, receive_request, remove_stale_partials, scan, send, send_text,
+};
 use allay_proto::{Fingerprint, FrameKind, Message, Offer, header};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
+
+/// The files offered on `stream`.
+async fn offer_from(stream: DuplexStream) -> Result<Incoming<DuplexStream>, Error> {
+    match receive_request(stream).await? {
+        Request::Files(incoming) => Ok(incoming),
+        Request::Text(_) => panic!("text instead of files"),
+    }
+}
 
 fn run<F: Future>(future: F) -> F::Output {
     tokio::runtime::Builder::new_current_thread()
@@ -44,7 +54,7 @@ fn transfer(sources: &[PathBuf], dest: &Path) -> Vec<PathBuf> {
     run(async {
         let (near, far) = duplex(64 * 1024);
         let receiver = async {
-            let incoming = receive_offer(far).await?;
+            let incoming = offer_from(far).await?;
             incoming.accept(dest, Vec::new(), None, |_| {}).await
         };
         let (sent, received) =
@@ -154,7 +164,7 @@ fn decline_reaches_the_sender() {
     let sent = run(async {
         let (near, far) = duplex(1024);
         let receiver = async {
-            let incoming = receive_offer(far).await.unwrap();
+            let incoming = offer_from(far).await.unwrap();
             assert_eq!(incoming.offer().names, ["f"]);
             incoming.decline("not now").await.unwrap();
         };
@@ -223,7 +233,7 @@ fn attack(offered: Message, items: Vec<Result<Message, &'static [u8]>>) -> Error
         }
         near.shutdown().await.unwrap();
         let received = async {
-            let incoming = receive_offer(far).await?;
+            let incoming = offer_from(far).await?;
             incoming.accept(&dest, Vec::new(), None, |_| {}).await
         };
         let mut sink = Vec::new();
@@ -328,7 +338,7 @@ fn paired_devices_tell_each_other_their_addresses() {
     let (sender_learnt, receiver_learnt) = run(async {
         let (near, far) = duplex(1 << 16);
         let receiver = async {
-            let incoming = receive_offer(far).await.unwrap();
+            let incoming = offer_from(far).await.unwrap();
             let learnt = incoming.offer().addresses.clone();
             let mine = vec!["10.0.0.2:2".to_owned()];
             incoming
@@ -373,7 +383,7 @@ fn attempt(sources: &[PathBuf], dest: &Path, limit: u64) -> (u64, bool) {
         };
         let first = std::cell::Cell::new(None);
         let receiver = async {
-            let incoming = receive_offer(far).await?;
+            let incoming = offer_from(far).await?;
             incoming
                 .accept(dest, Vec::new(), Some(PAIRED), |p| {
                     first.set(first.get().or(Some(p.bytes)));
@@ -468,4 +478,45 @@ fn removes_only_old_partial_folders() {
     remove_stale_partials(dest.path(), Duration::from_millis(1)).unwrap();
     assert_eq!(fs::read_dir(dest.path()).unwrap().count(), 1);
     assert!(dest.path().join("mine").is_dir());
+}
+
+/// Sends `text`; the receiver takes it or not.
+fn exchange_text(text: &str, take: bool) -> (Result<(), Error>, Option<String>) {
+    run(async {
+        let (near, far) = duplex(1 << 16);
+        let receiver = async {
+            let Ok(Request::Text(incoming)) = receive_request(far).await else {
+                return None;
+            };
+            assert_eq!(incoming.sender(), "test");
+            if take {
+                Some(incoming.accept().await)
+            } else {
+                incoming.decline("no thanks").await.unwrap();
+                None
+            }
+        };
+        tokio::join!(send_text(near, "test", text), receiver)
+    })
+}
+
+#[test]
+fn text_arrives_exactly() {
+    let text = "https://example.org/?q=1\n\tsecond line è";
+    let (sent, got) = exchange_text(text, true);
+    sent.unwrap();
+    assert_eq!(got.unwrap(), text);
+
+    let (sent, _) = exchange_text("x", false);
+    assert!(matches!(sent, Err(Error::Declined(_))));
+}
+
+#[test]
+fn text_has_a_limit() {
+    let (sent, got) = exchange_text(&"a".repeat(32 * 1024), true);
+    sent.unwrap();
+    assert_eq!(got.unwrap().len(), 32 * 1024);
+    let (sent, got) = exchange_text(&"a".repeat(32 * 1024 + 1), true);
+    assert!(matches!(sent, Err(Error::Source(_))));
+    assert!(got.is_none());
 }

@@ -1,18 +1,39 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use allay_core::{Device, Error, scan, send};
+use allay_core::{Device, Error, scan, send, send_text};
 use allay_net::{Connection, DEFAULT_PORT, Purpose, connect, connect_first, local_addresses};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio_rustls::client::TlsStream;
 
+use crate::args::Content;
 use crate::local::Local;
 use crate::progress::{Meter, count, size};
 use crate::{Failure, args, discover};
 
 pub async fn run(options: args::Send) -> Result<(), Failure> {
     let local = Local::open()?;
-    let manifest = scan(&options.paths)?;
+    match &options.content {
+        Content::Files(paths) => files(&local, &options, paths).await,
+        Content::Text(text) => message(&local, &options, text).await,
+    }
+}
+
+async fn message(local: &Local, options: &args::Send, text: &str) -> Result<(), Failure> {
+    let target = reach(local, options).await?;
+    send_text(target.connection.stream, &local.name, text).await?;
+    if let Some(device) = target.paired {
+        local
+            .store
+            .learn_addresses(device.fingerprint(), &[target.address])?;
+    }
+    eprintln!("Sent to {}", target.label);
+    Ok(())
+}
+
+async fn files(local: &Local, options: &args::Send, paths: &[PathBuf]) -> Result<(), Failure> {
+    let manifest = scan(paths)?;
     for skipped in manifest.skipped.iter().take(10) {
         eprintln!("skipping {}: {}", skipped.path.display(), skipped.reason);
     }
@@ -20,7 +41,7 @@ pub async fn run(options: args::Send) -> Result<(), Failure> {
         eprintln!("skipping {} more", manifest.skipped.len() - 10);
     }
 
-    let target = reach(&local, &options).await?;
+    let target = reach(local, options).await?;
     eprintln!(
         "Offering {} ({}) to {}, waiting for an answer...",
         count(manifest.files, "file"),

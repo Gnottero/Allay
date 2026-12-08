@@ -14,3 +14,4 @@ project follows [Semantic Versioning](https://semver.org).
   recognise, and an address book that also works over a VPN.
 - `allay nearby` and `allay address`.
 - Interrupted transfers between paired devices continue where they stopped.
+- `allay send <device> --text` sends a snippet or a link.

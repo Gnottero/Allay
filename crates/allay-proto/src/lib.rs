@@ -13,7 +13,7 @@ pub use fingerprint::{Fingerprint, InvalidFingerprint};
 pub use frame::{
     FrameError, FrameKind, HEADER_LEN, MAX_CONTROL_LEN, MAX_DATA_LEN, header, parse_header,
 };
-pub use message::{DecodeError, Message, Offer, Resume};
+pub use message::{DecodeError, MAX_TEXT_LEN, Message, Offer, Resume};
 pub use pairing::PairMessage;
 pub use path::{MAX_DEPTH, MAX_NAME_LEN, MAX_PATH_LEN, PathError, RelPath};
 
