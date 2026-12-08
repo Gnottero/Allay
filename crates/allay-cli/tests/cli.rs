@@ -962,6 +962,167 @@ fn the_words_of_a_message_stay_out_of_the_journal() {
     assert!(!rest.contains("secret"), "{rest}");
 }
 
+// `allay doctor`.
+
+/// A command for `device` that finds only the stand-ins.
+fn examined(desktop: &Desktop, tools: &Tools, device: &Device) -> Command {
+    let mut command = device.command();
+    command
+        .env_remove("ALLAY_NOTIFICATIONS")
+        .env_remove("ALLAY_TRAY")
+        .env_remove("XDG_CURRENT_DESKTOP")
+        .env_remove("XDG_SESSION_TYPE")
+        .env("DBUS_SESSION_BUS_ADDRESS", &desktop.address)
+        .env("WAYLAND_DISPLAY", "wayland-test")
+        .env("PATH", tools.only());
+    command
+}
+
+/// What the doctor says, and whether it found no problem.
+fn doctor(mut command: Command, extra: &[&str]) -> (String, bool) {
+    let out = command.arg("doctor").args(extra).output().unwrap();
+    (stdout(&out), out.status.success())
+}
+
+#[test]
+fn a_healthy_setup_has_no_problems() {
+    let desktop = Desktop::start();
+    let tools = Tools::new();
+    tools.answer("enabled", "enabled");
+    tools.answer("session", "active");
+    let (receiver, sender) = paired();
+    let dest = TempDir::new().unwrap();
+    let mut command = examined(&desktop, &tools, &receiver);
+    command.args(["daemon", "--dir", dest.path().to_str().unwrap()]);
+    let service = Process::spawn(command);
+
+    let (said, healthy) = doctor(examined(&desktop, &tools, &receiver), &[]);
+    assert!(healthy, "{said}");
+    for expected in [
+        "ok       The service is running",
+        "ok       It starts with your session",
+        "ok       WAYLAND_DISPLAY is set",
+        "ok       wl-copy is installed",
+        "ok       Notifications can be shown",
+        "will use rofi",
+    ] {
+        assert!(said.contains(expected), "{expected:?} not in:\n{said}");
+    }
+
+    // The other side reaches it, and says so without sending anything.
+    let name = peer_name(&sender);
+    sender.run(&["address", &name, &service.address]);
+    let (said, _) = doctor(examined(&desktop, &tools, &sender), &["--port", "0"]);
+    assert!(said.contains(&format!("{name} answers")), "{said}");
+    assert!(!said.contains("127.0.0.1"), "{said}");
+    assert_eq!(history(&receiver), "Nothing sent or received yet\n");
+}
+
+#[test]
+fn what_the_service_lacks_is_reported() {
+    let desktop = Desktop::start();
+    let tools = Tools::new();
+    tools.answer("environment", "WAYLAND_DISPLAY=wayland-1");
+    let device = Device::new();
+    let dest = TempDir::new().unwrap();
+    let mut command = examined(&desktop, &tools, &device);
+    command
+        .env_remove("WAYLAND_DISPLAY")
+        .args(["daemon", "--dir", dest.path().to_str().unwrap()]);
+    let _service = Process::spawn(command);
+    tools.remove("wl-copy");
+
+    // Asked from a terminal that does have the display.
+    let (said, healthy) = doctor(examined(&desktop, &tools, &device), &[]);
+    assert!(!healthy, "{said}");
+    for expected in [
+        "PROBLEM  WAYLAND_DISPLAY is not set",
+        "systemctl --user restart allay",
+        "PROBLEM  wl-copy is not installed",
+        "Install wl-clipboard",
+    ] {
+        assert!(said.contains(expected), "{expected:?} not in:\n{said}");
+    }
+}
+
+#[test]
+fn a_service_without_a_session_bus_is_reported() {
+    let desktop = Desktop::start();
+    let tools = Tools::new();
+    let device = Device::new();
+    let (dest, runtime) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut command = examined(&desktop, &tools, &device);
+    command
+        .env_remove("DBUS_SESSION_BUS_ADDRESS")
+        .env("XDG_RUNTIME_DIR", runtime.path())
+        .args(["daemon", "--dir", dest.path().to_str().unwrap()]);
+    let _service = Process::spawn(command);
+
+    // Asked from a terminal that does have one.
+    let (said, healthy) = doctor(examined(&desktop, &tools, &device), &[]);
+    assert!(!healthy, "{said}");
+    assert!(
+        said.contains("PROBLEM  The service has no session bus"),
+        "{said}"
+    );
+    assert!(!said.contains("Notifications can be shown"), "{said}");
+}
+
+#[test]
+fn a_service_that_is_not_running_is_a_problem() {
+    let desktop = Desktop::start();
+    let tools = Tools::new();
+    tools.answer("enabled", "enabled");
+    tools.answer("state", "ActiveState=failed\nResult=start-limit-hit");
+    let device = Device::new();
+    let taken = std::net::TcpListener::bind("[::]:0").unwrap();
+    let port = taken.local_addr().unwrap().port().to_string();
+
+    let (said, healthy) = doctor(examined(&desktop, &tools, &device), &["--port", &port]);
+    assert!(!healthy, "{said}");
+    for expected in [
+        "PROBLEM  The service is not running",
+        "reset-failed",
+        &format!("PROBLEM  Something else is using TCP port {port}"),
+        "systemd is not told when your session starts",
+        "No paired devices",
+    ] {
+        assert!(said.contains(expected), "{expected:?} not in:\n{said}");
+    }
+    // Looking creates no key.
+    assert_eq!(entries(device.0.path()), 0);
+}
+
+#[test]
+fn firewalld_is_asked_what_it_allows() {
+    let desktop = Desktop::start();
+    let tools = Tools::new();
+    // ufw, firewalld, nftables, iptables.
+    tools.answer("firewalls", "inactive\nactive\ninactive\ninactive");
+    let device = Device::new();
+    for (open, expected) in [
+        (true, "ok       firewalld allows"),
+        (false, "PROBLEM  firewalld does not allow"),
+    ] {
+        tools.firewalld(open);
+        let (said, _) = doctor(examined(&desktop, &tools, &device), &["--port", "0"]);
+        assert!(said.contains(expected), "{said}");
+    }
+}
+
+#[test]
+fn an_unreachable_device_is_only_noted() {
+    let desktop = Desktop::start();
+    let tools = Tools::new();
+    let (_receiver, sender) = paired();
+    let name = peer_name(&sender);
+    sender.run(&["address", &name, "127.0.0.1:1"]);
+
+    let (said, _) = doctor(examined(&desktop, &tools, &sender), &["--port", "0"]);
+    let expected = format!("note     {name} cannot be reached");
+    assert!(said.contains(&expected), "{said}");
+}
+
 // Sending from the desktop.
 
 /// A sender whose launcher is a stand-in and whose notifications go to `desktop`.

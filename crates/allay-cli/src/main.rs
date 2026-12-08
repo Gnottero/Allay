@@ -5,6 +5,7 @@ mod control;
 mod daemon;
 mod devices;
 mod discover;
+mod doctor;
 mod history;
 mod intake;
 mod local;
@@ -38,6 +39,7 @@ fn main() -> ExitCode {
         Command::Address(name, address) => return report(devices::add_address(&name, &address)),
         Command::History { all } => return report(history::show(all)),
         Command::Nearby => return run(discover::nearby()),
+        Command::Doctor { port } => return run(doctor::run(port)),
         Command::Pair(options) => return run(pair::run(options)),
         Command::Send(options) => return run(send::run(options)),
         Command::Receive(options) => return run(receive::run(options)),

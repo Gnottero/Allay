@@ -158,6 +158,11 @@ impl Client {
         }
     }
 
+    /// The process the service runs as.
+    pub fn pid(&self) -> Option<i32> {
+        self.0.peer_cred().ok()?.pid()
+    }
+
     pub async fn require() -> Result<Self, Failure> {
         Self::connect()
             .await?

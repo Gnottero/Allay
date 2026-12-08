@@ -40,7 +40,7 @@ pub fn enabled(variable: &str) -> bool {
 }
 
 /// `$ALLAY_HOME`, else `allay` in the XDG data folder.
-fn state_dir() -> Result<PathBuf, Failure> {
+pub fn state_dir() -> Result<PathBuf, Failure> {
     let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
     if let Some(dir) = set("ALLAY_HOME") {
         return Ok(dir.into());

@@ -133,6 +133,10 @@ hl.window_rule({ name = "allay", match = { title = "^Send with Allay$" }, float 
 for_window [title="^Send with Allay$"] floating enable
 ```
 
+## When something does not work
+
+Run `allay doctor` on both computers. It says what it finds and what to do.
+
 ## Updating
 
 ```sh

@@ -118,6 +118,17 @@ because the device was unpaired are not recorded by the receiver. The record is
 the `history` file next to your keys; delete it, and `history.1` if there is
 one, to clear it. It is kept to about 2 MB.
 
+### When something does not work
+
+```sh
+allay doctor
+```
+
+It checks the service, the display and tools it needs, notifications, the
+firewall as far as that can be done without root, and whether your paired devices
+answer. Run it on both computers: each one tests the way to the other. Its report
+holds no addresses or keys, but does name your devices.
+
 ### Without pairing
 
 Start the receiver with `--visible`, which for 10 minutes asks you about offers

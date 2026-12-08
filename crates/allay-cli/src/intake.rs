@@ -1,12 +1,13 @@
 //! What `receive` and the service share: taking connections and announcing.
 
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use allay_core::{Offer, Request, beacon, displayable, receive_request};
+use allay_core::{Error, Offer, Request, beacon, displayable, receive_request};
 use allay_net::{Advertisement, Connection, Fingerprint, Listener, Purpose};
 use tokio::net::TcpStream;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
@@ -98,6 +99,7 @@ pub fn listen(listener: Listener) -> mpsc::Receiver<Arrival> {
             tokio::spawn(async move {
                 let connection = match pending.handshake().await {
                     Ok(connection) => connection,
+                    Err(error) if hung_up(&error) => return,
                     Err(error) => return eprintln!("{address}: {error}"),
                 };
                 if connection.purpose == Purpose::Pairing {
@@ -117,12 +119,22 @@ pub fn listen(listener: Listener) -> mpsc::Receiver<Arrival> {
                         };
                         let _ = arrivals.send(Arrival::Offer(Box::new(waiting))).await;
                     }
+                    Err(Error::Io(error)) if hung_up(&error) => {}
                     Err(error) => eprintln!("{address}: {error}"),
                 }
             });
         }
     });
     receiver
+}
+
+/// Whether the other side just left before asking for anything. A sender trying
+/// several addresses at once does, and so does `allay doctor`.
+fn hung_up(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset
+    )
 }
 
 pub fn announcement(local: &Local, visible: bool) -> std::io::Result<Vec<(String, String)>> {

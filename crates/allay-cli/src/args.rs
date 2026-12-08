@@ -12,6 +12,7 @@ Usage:
   allay nearby                      Look for devices on this network
   allay address NAME ADDRESS        Remember where a device can be reached
   allay forget NAME                 Stop trusting a device
+  allay doctor [--port PORT]        Look for what commonly goes wrong
   allay daemon [--dir DIR] [--port PORT]
                                     Run the service that receives in the background
   allay status                      What the service is doing
@@ -57,6 +58,7 @@ pub enum Command {
     Forget(String),
     Address(String, String),
     Nearby,
+    Doctor { port: u16 },
     Send(Send),
     Receive(Receive),
     Daemon(Daemon),
@@ -106,6 +108,14 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         Value(name) if name == "pair" => parse_pair(parser),
         Value(name) if name == "devices" => end(parser, Command::Devices),
         Value(name) if name == "nearby" => end(parser, Command::Nearby),
+        Value(name) if name == "doctor" => match parser.next()? {
+            None => Ok(Command::Doctor { port: DEFAULT_PORT }),
+            Some(Short('p') | Long("port")) => {
+                let port = parser.value()?.parse()?;
+                end(parser, Command::Doctor { port })
+            }
+            Some(other) => Err(other.unexpected()),
+        },
         Value(name) if name == "history" => match parser.next()? {
             None => Ok(Command::History { all: false }),
             Some(Long("all")) => end(parser, Command::History { all: true }),

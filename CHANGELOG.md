@@ -28,5 +28,7 @@ project follows [Semantic Versioning](https://semver.org).
 - `allay history` lists what was sent and received.
 - A systemd user service that starts with the graphical session, and an install
   guide.
+- `allay doctor` looks for common problems: the service, the session, missing
+  tools, the firewall, discovery and whether paired devices answer.
 - Sending to several devices at once, with `allay send --to A --to B` or by
   choosing several in rofi or zenity.
