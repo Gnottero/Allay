@@ -435,8 +435,14 @@ impl Daemon {
             bytes: text.len() as u64,
         };
         history::record(&self.local, Direction::Received, &source, content, None);
-        println!("{from} says:");
-        println!("{}", displayable(&text));
+        // The journal is kept on disk, and the words of a message are not ours
+        // to keep.
+        if logging_to_journal() {
+            println!("{from} sent text, {}", size(text.len() as u64));
+        } else {
+            println!("{from} says:");
+            println!("{}", displayable(&text));
+        }
         self.keep(from, text);
         Ok(())
     }
@@ -678,6 +684,16 @@ impl Daemon {
         self.announce();
         Ok(name)
     }
+}
+
+/// Whether what we print goes into systemd's journal. `JOURNAL_STREAM` alone
+/// does not tell: a terminal started by a service inherits it.
+fn logging_to_journal() -> bool {
+    let Ok(output) = fs::metadata("/proc/self/fd/1") else {
+        return false;
+    };
+    let ours = format!("{}:{}", output.dev(), output.ino());
+    std::env::var("JOURNAL_STREAM").is_ok_and(|journal| journal == ours)
 }
 
 /// Our own user id: the owner of our entry in `/proc`.

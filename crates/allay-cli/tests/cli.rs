@@ -4,7 +4,7 @@
 mod desktop;
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Output, Stdio};
 
@@ -28,6 +28,9 @@ impl Device {
         // Nor show notifications on the real desktop.
         command.env("ALLAY_NOTIFICATIONS", "off");
         command.env("ALLAY_TRAY", "off");
+        // Whoever runs the tests may itself be a systemd service.
+        command.env_remove("INVOCATION_ID");
+        command.env_remove("JOURNAL_STREAM");
         command
     }
 
@@ -888,6 +891,75 @@ fn only_the_latest_texts_are_kept() {
     send_text(&sender, &service, "text 5");
     assert_eq!(desktop.closed(), first);
     assert_eq!(desktop.shown().summary, "Text received");
+}
+
+// Running under systemd.
+
+#[test]
+fn a_service_gives_each_tool_a_scope_of_its_own() {
+    let desktop = Desktop::start();
+    let tools = Tools::new();
+    let (receiver, sender) = paired();
+    let dest = TempDir::new().unwrap();
+    let mut command = receiver.command();
+    command
+        .env_remove("ALLAY_NOTIFICATIONS")
+        .env("INVOCATION_ID", "0123456789abcdef")
+        .env("DBUS_SESSION_BUS_ADDRESS", &desktop.address)
+        .env("PATH", tools.path())
+        .args(["daemon", "--dir", dest.path().to_str().unwrap()]);
+    let service = Process::spawn(command);
+
+    send_text(&sender, &service, "https://example.org");
+    let note = desktop.shown();
+    // The description keeps the link out of the journal.
+    let scoped =
+        |tool| format!("--user --scope --collect --quiet --description=Allay: {tool} -- {tool}");
+    desktop.click(note.id, "allay.copy");
+    assert_eq!(tools.take("copied"), "https://example.org");
+    assert_eq!(
+        tools.take("scoped"),
+        format!("{} --type text/plain;charset=utf-8\n", scoped("wl-copy"))
+    );
+    desktop.click(note.id, "allay.open");
+    assert_eq!(tools.take("opened"), "https://example.org\n");
+    assert_eq!(
+        tools.take("scoped"),
+        format!("{} https://example.org\n", scoped("xdg-open"))
+    );
+}
+
+#[test]
+fn the_words_of_a_message_stay_out_of_the_journal() {
+    let (receiver, sender) = paired();
+    let dest = TempDir::new().unwrap();
+    // Stands in for systemd, which names the stream it reads as the journal.
+    let mut command = Command::new("sh");
+    command
+        .args([
+            "-c",
+            "JOURNAL_STREAM=$(stat -L -c %d:%i /proc/$$/fd/1) exec \"$0\" \"$@\"",
+            env!("CARGO_BIN_EXE_allay"),
+            "daemon",
+            "--dir",
+        ])
+        .arg(dest.path())
+        .envs(
+            receiver
+                .command()
+                .get_envs()
+                .filter_map(|(key, value)| Some((key, value?))),
+        )
+        .env_remove("INVOCATION_ID");
+    let mut service = Process::spawn(command);
+
+    send_text(&sender, &service, "a secret word");
+    let said = service.line(&format!("{} sent text, ", peer_name(&receiver)));
+    assert_eq!(said, "13 B");
+    service.terminate();
+    let mut rest = String::new();
+    service.stdout.read_to_string(&mut rest).unwrap();
+    assert!(!rest.contains("secret"), "{rest}");
 }
 
 // Sending from the desktop.

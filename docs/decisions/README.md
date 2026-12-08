@@ -12,3 +12,4 @@ the old one.
 - [0006: Pairing by comparing a code](0006-pairing.md)
 - [0007: zbus and ksni for the Linux desktop](0007-dbus.md)
 - [0008: A history without message contents](0008-history.md)
+- [0009: A systemd user service tied to the graphical session](0009-user-service.md)
