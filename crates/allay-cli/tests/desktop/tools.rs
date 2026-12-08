@@ -1,4 +1,5 @@
-//! Stand-ins for `wl-copy` and `xdg-open`, which write down what they are given.
+//! Stand-ins for `wl-copy`, `xdg-open` and `rofi`, which write down what they
+//! are given.
 
 use std::ffi::OsString;
 use std::fs::{self, Permissions};
@@ -19,12 +20,19 @@ impl Tools {
             "#!/bin/sh\necho \"$@\" > '{at}/copy-args'\ncat > '{at}/new'\nmv '{at}/new' '{at}/copied'\n"
         );
         let open = format!("#!/bin/sh\necho \"$@\" >> '{at}/opened'\n");
-        for (name, script) in [("wl-copy", copy), ("xdg-open", open)] {
+        // Chooses what `choose` said, or else is closed as with Escape.
+        let rofi = format!("#!/bin/sh\ncat > '{at}/offered'\ncat '{at}/choice' 2>/dev/null\n");
+        for (name, script) in [("wl-copy", copy), ("xdg-open", open), ("rofi", rofi)] {
             let path = dir.path().join(name);
             fs::write(&path, script).unwrap();
             fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
         }
         Self(dir)
+    }
+
+    /// Makes the launcher hand back `entry`.
+    pub fn choose(&self, entry: &str) {
+        fs::write(self.0.path().join("choice"), format!("{entry}\n")).unwrap();
     }
 
     /// A `PATH` on which these come first.

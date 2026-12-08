@@ -26,7 +26,7 @@ use tokio_rustls::server::TlsStream;
 
 use crate::control::{self, Reply, Request as Order, Status};
 use crate::intake::{self, Arrival, KEEP_PARTIAL, VISIBLE_FOR, Waiting};
-use crate::local::Local;
+use crate::local::{Local, enabled};
 use crate::progress::{Meter, count, size};
 use crate::{Failure, args, pair};
 
@@ -192,12 +192,6 @@ pub async fn run(options: args::Daemon) -> Result<(), Failure> {
         daemon.desktop.stop().await;
     }
     result
-}
-
-/// Whether a part of the desktop integration is wanted: it is unless its
-/// variable says `off`.
-fn enabled(variable: &str) -> bool {
-    std::env::var_os(variable).is_none_or(|value| value != "off")
 }
 
 /// Removes the socket when the service ends. The lock is held until then.

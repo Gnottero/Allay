@@ -1,10 +1,12 @@
 //! Linux desktop integration.
 
 mod actions;
+mod launcher;
 mod notifications;
 mod tray;
 
 pub use actions::{copy, open};
+pub use launcher::pick;
 pub use notifications::Notifications;
 pub use tray::{Pending, ReceivedText, Snapshot, Tray};
 

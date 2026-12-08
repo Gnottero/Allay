@@ -23,3 +23,5 @@ project follows [Semantic Versioning](https://semver.org).
   Accept, and a switch to be visible for 10 minutes.
 - Received text can be copied, and opened if it is a web link, from its
   notification or the tray.
+- `allay send --pick` chooses the device in rofi, fuzzel or wofi, and a Dolphin
+  context menu entry uses it.

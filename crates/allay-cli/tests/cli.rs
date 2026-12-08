@@ -889,3 +889,127 @@ fn only_the_latest_texts_are_kept() {
     assert_eq!(desktop.closed(), first);
     assert_eq!(desktop.shown().summary, "Text received");
 }
+
+// Sending from the desktop.
+
+/// A sender whose launcher is a stand-in and whose notifications go to `desktop`.
+fn picking(desktop: &Desktop, tools: &Tools, sender: &Device) -> Command {
+    let mut command = sender.command();
+    command
+        .env_remove("ALLAY_NOTIFICATIONS")
+        .env("DBUS_SESSION_BUS_ADDRESS", &desktop.address)
+        .env("PATH", tools.path())
+        .args(["send", "--pick"]);
+    command
+}
+
+#[test]
+fn sends_to_the_device_chosen_in_the_launcher() {
+    let desktop = Desktop::start();
+    let tools = Tools::new();
+    let (first, sender) = paired();
+    let second = Device::new();
+    assert!(pair(&second, &sender, ["y\n", "y\n"]).1);
+    // Both go by the host's name, so the second was given a number.
+    let names: Vec<String> = sender
+        .list()
+        .lines()
+        .map(|line| line.split_whitespace().next().unwrap().to_owned())
+        .collect();
+    let dest = TempDir::new().unwrap();
+    let mut process = Process::receive(&second, dest.path(), &[]);
+    sender.run(&["address", &names[1], &process.address]);
+    let (_source, folder) = sample();
+    tools.choose(&names[1]);
+
+    let out = picking(&desktop, &tools, &sender)
+        .arg("--")
+        .arg(&folder)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(process.succeeded());
+    assert_eq!(
+        fs::read(dest.path().join("folder/inner/file")).unwrap(),
+        b"contents"
+    );
+    assert_eq!(tools.take("offered"), names.join("\n"));
+    let mut note = desktop.shown();
+    // A slow machine may have the send announced first.
+    if note.summary == "Sending" {
+        note = desktop.shown();
+    }
+    assert_eq!(note.summary, "Sent");
+    assert_eq!(note.body, format!("1 file (8 B) to {}", names[1]));
+    drop(first);
+}
+
+#[test]
+fn closing_the_launcher_sends_nothing() {
+    let desktop = Desktop::start();
+    let tools = Tools::new();
+    let (_receiver, sender) = paired();
+    let (_source, folder) = sample();
+
+    let out = picking(&desktop, &tools, &sender)
+        .arg(&folder)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Nothing sent"));
+
+    // Nor is something typed that is not on the list.
+    tools.choose("somewhere.example");
+    let out = picking(&desktop, &tools, &sender)
+        .arg(&folder)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Nothing sent"));
+    // Neither was announced.
+    assert!(desktop.is_quiet());
+}
+
+#[test]
+fn a_picked_send_that_fails_says_so() {
+    let desktop = Desktop::start();
+    let tools = Tools::new();
+    let failed = |mut command: Command, why: &str| {
+        let out = command.output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let mut note = desktop.shown();
+        if note.summary == "Sending" {
+            note = desktop.shown();
+        }
+        assert_eq!(note.summary, "Not sent");
+        assert!(note.body.contains(why), "{}", note.body);
+    };
+    let (_source, folder) = sample();
+
+    let mut alone = picking(&desktop, &tools, &Device::new());
+    alone.arg(&folder);
+    failed(alone, "no paired devices");
+
+    let (_receiver, sender) = paired();
+    let mut missing = picking(&desktop, &tools, &sender);
+    missing.arg("/nonexistent");
+    tools.choose(&peer_name(&sender));
+    failed(missing, "/nonexistent");
+
+    let empty = TempDir::new().unwrap();
+    let mut no_launcher = picking(&desktop, &tools, &sender);
+    no_launcher.arg(&folder).env("PATH", empty.path());
+    failed(no_launcher, "no launcher found");
+}
+
+#[test]
+fn picking_takes_no_receiver_or_fingerprint() {
+    let print = "0".repeat(64);
+    for args in [
+        &["send", "--pick"][..],
+        &["send", "--pick", "--fingerprint", &print, "file"],
+    ] {
+        let out = Device::new().run(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+}
