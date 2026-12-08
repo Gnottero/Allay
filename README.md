@@ -16,6 +16,15 @@ nearby or far away. Written in Rust to stay small and fast.
 - On Android, a Quick Settings toggle and share-sheet targets
 - On Linux, a small background service with notifications and tray
 
+## Build from source
+
+You need [rustup](https://rustup.rs); it installs the pinned toolchain itself.
+
+```sh
+cargo build --release
+./target/release/wisp --version
+```
+
 ## Licence
 
 Licensed under either [Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at
