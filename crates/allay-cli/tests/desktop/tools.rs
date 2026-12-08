@@ -41,7 +41,7 @@ impl Tools {
         Self(dir)
     }
 
-    /// Makes the launcher hand back `entry`.
+    /// Makes the launcher hand back `entry`, or several, one per line.
     pub fn choose(&self, entry: &str) {
         fs::write(self.0.path().join("choice"), format!("{entry}\n")).unwrap();
     }

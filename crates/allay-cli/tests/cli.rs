@@ -1033,6 +1033,145 @@ fn picking_takes_no_receiver_or_fingerprint() {
     }
 }
 
+// Sending to several devices.
+
+/// A sender paired with two receivers, and their names.
+fn paired_with_two() -> ([Device; 2], Device, Vec<String>) {
+    let (first, sender) = paired();
+    let second = Device::new();
+    assert!(pair(&second, &sender, ["y\n", "y\n"]).1);
+    // Both go by the host's name, so the second was given a number.
+    let names = sender
+        .list()
+        .lines()
+        .map(|line| line.split_whitespace().next().unwrap().to_owned())
+        .collect();
+    ([first, second], sender, names)
+}
+
+/// Starts both receiving and tells the sender where they are.
+fn both_receiving(
+    receivers: &[Device; 2],
+    sender: &Device,
+    names: &[String],
+) -> ([TempDir; 2], [Process; 2]) {
+    let dest = [TempDir::new().unwrap(), TempDir::new().unwrap()];
+    let processes = [0, 1].map(|i| {
+        let process = Process::receive(&receivers[i], dest[i].path(), &[]);
+        sender.run(&["address", &names[i], &process.address]);
+        process
+    });
+    (dest, processes)
+}
+
+fn arrived(dest: &TempDir) -> Vec<u8> {
+    fs::read(dest.path().join("folder/inner/file")).unwrap()
+}
+
+#[test]
+fn sends_to_several_devices_at_once() {
+    let (receivers, sender, names) = paired_with_two();
+    let (dest, mut processes) = both_receiving(&receivers, &sender, &names);
+    let (_source, folder) = sample();
+
+    let out = sender
+        .command()
+        .args(["send", "--to", &names[0], "--to", &names[1]])
+        .arg(&folder)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    for (process, dest) in processes.iter_mut().zip(&dest) {
+        assert!(process.succeeded());
+        assert_eq!(arrived(dest), b"contents");
+    }
+    let record = history(&sender);
+    assert_eq!(record.lines().count(), 2, "{record}");
+    for name in &names {
+        assert!(
+            record.contains(&format!("sent to {name}: 1 file")),
+            "{record}"
+        );
+    }
+}
+
+#[test]
+fn one_unreachable_device_does_not_stop_the_others() {
+    let (receivers, sender, names) = paired_with_two();
+    let dest = TempDir::new().unwrap();
+    let mut process = Process::receive(&receivers[1], dest.path(), &[]);
+    sender.run(&["address", &names[1], &process.address]);
+    // Nothing listens there.
+    sender.run(&["address", &names[0], "127.0.0.1:1"]);
+    let (_source, folder) = sample();
+
+    let out = sender
+        .command()
+        .args(["send", "--to", &names[0], "--to", &names[1]])
+        .arg(&folder)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    let failed = format!("{}: cannot reach", names[0]);
+    assert!(said.contains(&failed), "{said}");
+    assert!(process.succeeded());
+    assert_eq!(arrived(&dest), b"contents");
+    let record = history(&sender);
+    assert_eq!(record.lines().count(), 1, "{record}");
+}
+
+#[test]
+fn several_devices_can_be_chosen_in_the_launcher() {
+    let desktop = Desktop::start();
+    let tools = Tools::new();
+    let (receivers, sender, names) = paired_with_two();
+    let (dest, mut processes) = both_receiving(&receivers, &sender, &names);
+    let (_source, folder) = sample();
+    tools.choose(&names.join("\n"));
+
+    let out = picking(&desktop, &tools, &sender)
+        .arg(&folder)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    for (process, dest) in processes.iter_mut().zip(&dest) {
+        assert!(process.succeeded());
+        assert_eq!(arrived(dest), b"contents");
+    }
+    let mut note = desktop.shown();
+    // A slow machine may have the send announced first.
+    if note.summary == "Sending" {
+        note = desktop.shown();
+    }
+    assert_eq!(note.summary, "Sent");
+    let lines = names.iter().map(|name| format!("1 file (8 B) to {name}"));
+    assert_eq!(note.body, lines.collect::<Vec<_>>().join("\n"));
+}
+
+#[test]
+fn several_receivers_are_named_once_each_and_without_a_fingerprint() {
+    let print = "0".repeat(64);
+    for args in [
+        &["send", "--to", "a", "--to", "a", "file"][..],
+        &[
+            "send",
+            "--to",
+            "a",
+            "--to",
+            "b",
+            "--fingerprint",
+            &print,
+            "file",
+        ],
+        &["send", "--to", "a", "--pick", "file"],
+        &["send", "--to", "a"],
+    ] {
+        let out = Device::new().run(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+}
+
 fn history(device: &Device) -> String {
     let mut command = device.command();
     stdout(&command.env("TZ", "UTC").arg("history").output().unwrap())

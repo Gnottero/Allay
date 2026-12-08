@@ -8,12 +8,33 @@ use tokio::task::spawn_blocking;
 
 type Launcher = (&'static str, &'static [&'static str]);
 
-const ROFI: Launcher = ("rofi", &["-dmenu", "-i", "-no-custom", "-p", "Send to"]);
+// Only rofi and zenity are asked to allow several choices.
+const ROFI: Launcher = (
+    "rofi",
+    &[
+        "-dmenu",
+        "-i",
+        "-no-custom",
+        "-multi-select",
+        "-p",
+        "Send to",
+        "-mesg",
+        "Shift+Enter marks several",
+    ],
+);
 const FUZZEL: Launcher = ("fuzzel", &["--dmenu", "--prompt", "Send to "]);
 const WOFI: Launcher = ("wofi", &["--dmenu", "--insensitive", "--prompt", "Send to"]);
 const ZENITY: Launcher = (
     "zenity",
-    &["--list", "--title=Send with Allay", "--column=Send to"],
+    &[
+        "--list",
+        "--title=Send with Allay",
+        "--text=Ctrl+click chooses several",
+        "--column=Send to",
+        "--multiple",
+        // A real line break: no shell is involved.
+        "--separator=\n",
+    ],
 );
 
 /// In the order to try them; the first one installed is used. GNOME's compositor
@@ -26,10 +47,10 @@ fn launchers(desktop: &str) -> [Launcher; 4] {
     }
 }
 
-/// Offers `entries`, one per line, and returns the position of the chosen one,
-/// or `None` if the launcher was closed without choosing. Entries must hold no
-/// line breaks.
-pub async fn pick(entries: Vec<String>) -> Result<Option<usize>, String> {
+/// Offers `entries`, one per line, and returns the positions of the chosen ones,
+/// none if the launcher was closed without choosing. Entries must hold no line
+/// breaks.
+pub async fn pick(entries: Vec<String>) -> Result<Vec<usize>, String> {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
     spawn_blocking(move || {
         for (name, args) in launchers(&desktop) {
@@ -44,7 +65,7 @@ pub async fn pick(entries: Vec<String>) -> Result<Option<usize>, String> {
     .map_err(|error| error.to_string())?
 }
 
-fn run(name: &str, args: &[&str], entries: &[String]) -> io::Result<Option<usize>> {
+fn run(name: &str, args: &[&str], entries: &[String]) -> io::Result<Vec<usize>> {
     let mut child = Command::new(name)
         .args(args)
         .stdin(Stdio::piped())
@@ -56,11 +77,15 @@ fn run(name: &str, args: &[&str], entries: &[String]) -> io::Result<Option<usize
     }
     let out = child.wait_with_output()?;
     if !out.status.success() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     // Some launchers hand back whatever was typed, which chooses nothing.
     let chosen = String::from_utf8_lossy(&out.stdout);
-    Ok(entries
-        .iter()
-        .position(|e| e == chosen.trim_end_matches('\n')))
+    let mut positions: Vec<usize> = chosen
+        .lines()
+        .filter_map(|line| entries.iter().position(|e| e == line))
+        .collect();
+    positions.sort_unstable();
+    positions.dedup();
+    Ok(positions)
 }

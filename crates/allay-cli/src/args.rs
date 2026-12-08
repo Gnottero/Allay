@@ -21,7 +21,10 @@ Usage:
   allay receive [--dir DIR] [--port PORT] [--visible] [--once] [--yes]
   allay send [--fingerprint HEX] TO PATH...
   allay send [--fingerprint HEX] TO --text TEXT
-  allay send --pick PATH...         Choose the paired device in a launcher
+  allay send --to TO --to TO... PATH...
+  allay send --to TO --to TO... --text TEXT
+                                    Send to several at once
+  allay send --pick PATH...         Choose paired devices in a launcher
   allay send --pick --text TEXT
 
 TO is the name of a paired device, or an ADDRESS: a host name or IP address,
@@ -38,6 +41,7 @@ Receive options:
 
 Send options:
   -f, --fingerprint HEX  Send to this unpaired receiver
+      --to TO            A receiver; repeat for several
   -t, --text TEXT        Send a snippet of text or a link instead of files
       --pick             Choose in a launcher or dialog, and notify the outcome
 
@@ -73,8 +77,8 @@ pub struct Pair {
 }
 
 pub struct Send {
-    /// `None` means to ask with a launcher.
-    pub to: Option<String>,
+    /// The receivers; none means to ask with a launcher.
+    pub to: Vec<String>,
     pub fingerprint: Option<Fingerprint>,
     pub content: Content,
 }
@@ -189,7 +193,8 @@ fn end(mut parser: lexopt::Parser, command: Command) -> Result<Command, lexopt::
 fn parse_send(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut fingerprint = None;
     let mut pick = false;
-    // The receiver, unless picking, then the paths.
+    let mut to: Vec<String> = Vec::new();
+    // The receiver, unless picking or given with --to, then the paths.
     let mut values = Vec::new();
     let mut text = None;
 
@@ -198,6 +203,13 @@ fn parse_send(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Short('f') | Long("fingerprint") => fingerprint = Some(parser.value()?.parse()?),
             Short('t') | Long("text") => text = Some(parser.value()?.string()?),
             Long("pick") => pick = true,
+            Long("to") => {
+                let receiver = parser.value()?.string()?;
+                if to.contains(&receiver) {
+                    return Err(format!("{receiver} is named twice").into());
+                }
+                to.push(receiver);
+            }
             Short('h') | Long("help") => return Ok(Command::Help),
             Value(value) => values.push(value),
             other => return Err(other.unexpected()),
@@ -205,11 +217,18 @@ fn parse_send(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     }
 
     let mut values = values.into_iter();
-    let to = match pick {
-        true if fingerprint.is_some() => return Err("--pick offers paired devices only".into()),
-        true => None,
-        false => Some(values.next().ok_or("missing the receiver")?.string()?),
-    };
+    if pick && fingerprint.is_some() {
+        return Err("--pick offers paired devices only".into());
+    }
+    if pick && !to.is_empty() {
+        return Err("--pick and --to both say where to send".into());
+    }
+    if !pick && to.is_empty() {
+        to.push(values.next().ok_or("missing the receiver")?.string()?);
+    }
+    if fingerprint.is_some() && to.len() > 1 {
+        return Err("--fingerprint belongs to one receiver".into());
+    }
     let paths: Vec<PathBuf> = values.map(PathBuf::from).collect();
     let content = match text {
         Some(text) if paths.is_empty() => Content::Text(text),
