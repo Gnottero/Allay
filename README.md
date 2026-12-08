@@ -4,8 +4,8 @@ Send files, folders and text between your Android phone and Linux computers,
 nearby or far away. Written in Rust to stay small and fast.
 
 > **Status: early development.** Linux computers can be paired and send files to
-> each other from the command line. There are no releases yet, so build from
-> source.
+> each other. There are no releases yet: the [install guide](docs/INSTALL.md)
+> builds from source.
 
 See the [project plan](docs/PLAN.md) for the design and roadmap, and
 [CONTRIBUTING.md](CONTRIBUTING.md) to take part.
@@ -58,7 +58,8 @@ overwritten, and symbolic links inside folders are skipped.
 ### Receive in the background
 
 `allay daemon` receives into your download folder until you stop it, so there is
-nothing to start before each transfer:
+nothing to start before each transfer. The [install guide](docs/INSTALL.md) shows
+how to start it with your session, as a systemd user service.
 
 ```sh
 allay daemon                # or: allay daemon --dir ~/Incoming
@@ -100,41 +101,8 @@ For several, mark each with Shift+Enter in `rofi` and then press Enter, which
 sends to the marked ones only, or Ctrl+click them in `zenity`.
 The outcome also arrives as a notification, so no terminal is needed.
 
-A tiling window manager tiles the `zenity` dialog like any window, and a program
-cannot ask otherwise. To float it, add a rule for its title:
-
-```lua
--- Hyprland, Lua configuration
-hl.window_rule({ name = "allay", match = { title = "^Send with Allay$" }, float = true, center = true })
-```
-
-```
-# Sway
-for_window [title="^Send with Allay$"] floating enable
-```
-
-For a "Send with Allay" entry in your file manager's context menu, install the
-program, then the entry. Run these in the source folder, after building:
-
-```sh
-install -Dm755 target/release/allay ~/.local/bin/allay
-```
-
-In Dolphin (KDE):
-
-```sh
-install -Dm755 dist/allay-dolphin.desktop ~/.local/share/kio/servicemenus/allay.desktop
-```
-
-`~/.local/bin` must be on your `PATH`.
-
-In Files (GNOME), where the entry is under **Scripts** and works in local folders:
-
-```sh
-install -Dm755 dist/allay-nautilus.sh ~/.local/share/nautilus/scripts/"Send with Allay"
-```
-
-Both entries must stay executable.
+The [install guide](docs/INSTALL.md) adds a "Send with Allay" entry to the
+context menu of Dolphin or GNOME Files.
 
 ### History
 
@@ -169,7 +137,6 @@ and the device list are kept in `~/.local/share/allay` (or `$ALLAY_HOME`).
 Current limits:
 
 - `allay receive` uses the same port as the service, so not both at once.
-- Starting the service with your session comes later.
 - The limit on connections from one address does not stop a device that uses many
   IPv6 addresses.
 - A firewall on the receiver must allow TCP port 47657, and UDP 5353 for
@@ -187,16 +154,6 @@ Current limits:
 - Encrypted, with paired devices and approved guests
 - On Android, a Quick Settings toggle and share-sheet targets
 - On Linux, a small background service with notifications and tray
-
-## Build from source
-
-You need [rustup](https://rustup.rs), which installs the pinned toolchain itself,
-and a C compiler.
-
-```sh
-cargo build --release
-./target/release/allay --version
-```
 
 ## Licence
 

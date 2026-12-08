@@ -1,0 +1,19 @@
+# Allay's background service, for ~/.config/systemd/user/. See docs/INSTALL.md.
+#
+# Do not add sandboxing here (ProtectHome, PrivateTmp, NoNewPrivileges and the
+# like): a browser opened from a notification would inherit it.
+[Unit]
+Description=Allay: receive files and text in the background
+PartOf=graphical-session.target
+After=graphical-session.target
+# Give up rather than retry forever, as when the port is taken.
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+ExecStart=%h/.local/bin/allay daemon
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

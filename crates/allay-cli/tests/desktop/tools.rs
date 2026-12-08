@@ -1,5 +1,5 @@
-//! Stand-ins for `wl-copy`, `xdg-open`, `rofi` and `zenity`, which write down
-//! what they are given.
+//! Stand-ins for `wl-copy`, `xdg-open`, `systemd-run`, `rofi` and `zenity`,
+//! which write down what they are given.
 
 use std::ffi::OsString;
 use std::fs::{self, Permissions};
@@ -20,6 +20,11 @@ impl Tools {
             "#!/bin/sh\necho \"$@\" > '{at}/copy-args'\ncat > '{at}/new'\nmv '{at}/new' '{at}/copied'\n"
         );
         let open = format!("#!/bin/sh\necho \"$@\" >> '{at}/opened'\n");
+        // Notes its options and what it was to run, then runs that.
+        let scope = format!(
+            "#!/bin/sh\necho \"$@\" >> '{at}/scoped'\n\
+             while [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n"
+        );
         // Chooses what `choose` said, or else is closed as with Escape.
         let launcher = |name| {
             format!(
@@ -30,6 +35,7 @@ impl Tools {
         let scripts = [
             ("wl-copy", copy),
             ("xdg-open", open),
+            ("systemd-run", scope),
             ("rofi", launcher("rofi")),
             ("zenity", launcher("zenity")),
         ];
@@ -66,7 +72,7 @@ impl Tools {
             // Appended records are whole once they end with a new line.
             let found = self
                 .record(name)
-                .filter(|record| name != "opened" || record.ends_with('\n'));
+                .filter(|record| !["opened", "scoped"].contains(&name) || record.ends_with('\n'));
             if let Some(record) = found {
                 fs::remove_file(self.0.path().join(name)).unwrap();
                 return record;
