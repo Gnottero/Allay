@@ -11,12 +11,20 @@ Usage:
   allay nearby                      Look for devices on this network
   allay address NAME ADDRESS        Remember where a device can be reached
   allay forget NAME                 Stop trusting a device
+  allay daemon [--dir DIR] [--port PORT]
+                                    Run the service that receives in the background
+  allay status                      What the service is doing
+  allay accept NUMBER               Let a waiting request in
+  allay reject NUMBER               Turn it away
+  allay visible [off]               Let unpaired devices ask for 10 minutes
   allay receive [--dir DIR] [--port PORT] [--visible] [--once] [--yes]
   allay send [--fingerprint HEX] TO PATH...
   allay send [--fingerprint HEX] TO --text TEXT
 
 TO is the name of a paired device, or an ADDRESS: a host name or IP address,
 optionally followed by :PORT.
+
+The service stores files in the download folder unless --dir is given.
 
 Receive options:
   -d, --dir DIR          Where to store files [default: current folder]
@@ -42,11 +50,21 @@ pub enum Command {
     Nearby,
     Send(Send),
     Receive(Receive),
+    Daemon(Daemon),
+    Status,
+    Answer(u32, bool),
+    Visible(bool),
+}
+
+pub struct Daemon {
+    pub dir: Option<PathBuf>,
+    pub port: u16,
 }
 
 pub struct Pair {
     pub address: Option<String>,
-    pub port: u16,
+    /// For waiting; `None` means the default, or the service's.
+    pub port: Option<u16>,
 }
 
 pub struct Send {
@@ -89,6 +107,15 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         }
         Value(name) if name == "send" => parse_send(parser),
         Value(name) if name == "receive" => parse_receive(parser),
+        Value(name) if name == "daemon" => parse_daemon(parser),
+        Value(name) if name == "status" => end(parser, Command::Status),
+        Value(name) if name == "accept" => parse_answer(parser, true),
+        Value(name) if name == "reject" => parse_answer(parser, false),
+        Value(name) if name == "visible" => match parser.next()? {
+            None => Ok(Command::Visible(true)),
+            Some(Value(value)) if value == "off" => end(parser, Command::Visible(false)),
+            Some(other) => Err(other.unexpected()),
+        },
         other => Err(other.unexpected()),
     }
 }
@@ -96,17 +123,39 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
 fn parse_pair(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut options = Pair {
         address: None,
-        port: DEFAULT_PORT,
+        port: None,
     };
     while let Some(arg) = parser.next()? {
         match arg {
-            Short('p') | Long("port") => options.port = parser.value()?.parse()?,
+            Short('p') | Long("port") => options.port = Some(parser.value()?.parse()?),
             Short('h') | Long("help") => return Ok(Command::Help),
             Value(value) if options.address.is_none() => options.address = Some(value.string()?),
             other => return Err(other.unexpected()),
         }
     }
     Ok(Command::Pair(options))
+}
+
+fn parse_answer(mut parser: lexopt::Parser, accept: bool) -> Result<Command, lexopt::Error> {
+    let number = word(&mut parser, "the request's number")?;
+    let number = number.parse().map_err(|_| "not a request number")?;
+    end(parser, Command::Answer(number, accept))
+}
+
+fn parse_daemon(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
+    let mut options = Daemon {
+        dir: None,
+        port: DEFAULT_PORT,
+    };
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('d') | Long("dir") => options.dir = Some(parser.value()?.into()),
+            Short('p') | Long("port") => options.port = parser.value()?.parse()?,
+            Short('h') | Long("help") => return Ok(Command::Help),
+            other => return Err(other.unexpected()),
+        }
+    }
+    Ok(Command::Daemon(options))
 }
 
 /// The next argument, which must be a plain value.

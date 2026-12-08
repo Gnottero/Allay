@@ -1,14 +1,18 @@
 //! The `allay` command line tool.
 
 mod args;
+mod control;
+mod daemon;
 mod devices;
 mod discover;
+mod intake;
 mod local;
 mod pair;
 mod progress;
 mod prompt;
 mod receive;
 mod send;
+mod service;
 
 use std::process::ExitCode;
 
@@ -29,12 +33,17 @@ fn main() -> ExitCode {
         Command::Help => println!("{}", args::USAGE),
         Command::Version => println!("allay {}", env!("CARGO_PKG_VERSION")),
         Command::Devices => return report(devices::list()),
-        Command::Forget(name) => return report(devices::forget(&name)),
+        Command::Forget(name) => return run(async move { devices::forget(&name).await }),
         Command::Address(name, address) => return report(devices::add_address(&name, &address)),
         Command::Nearby => return run(discover::nearby()),
         Command::Pair(options) => return run(pair::run(options)),
         Command::Send(options) => return run(send::run(options)),
         Command::Receive(options) => return run(receive::run(options)),
+        // Handles signals itself: being stopped is how it ends normally.
+        Command::Daemon(options) => return execute(daemon::run(options)),
+        Command::Status => return run(service::status()),
+        Command::Answer(id, accept) => return run(service::answer(id, accept)),
+        Command::Visible(on) => return run(service::visible(on)),
     }
     ExitCode::SUCCESS
 }
@@ -43,6 +52,15 @@ fn main() -> ExitCode {
 /// drops the command: a partly received transfer is then removed, or kept for
 /// resuming if it came from a paired device.
 fn run(command: impl Future<Output = Result<(), Failure>>) -> ExitCode {
+    execute(async {
+        tokio::select! {
+            result = command => result,
+            _ = tokio::signal::ctrl_c() => Err("interrupted".into()),
+        }
+    })
+}
+
+fn execute(command: impl Future<Output = Result<(), Failure>>) -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -53,12 +71,7 @@ fn run(command: impl Future<Output = Result<(), Failure>>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let result = runtime.block_on(async {
-        tokio::select! {
-            result = command => result,
-            _ = tokio::signal::ctrl_c() => Err("interrupted".into()),
-        }
-    });
+    let result = runtime.block_on(command);
     // A prompt may still be blocked reading the terminal.
     runtime.shutdown_background();
     report(result)

@@ -9,6 +9,7 @@ dependencies = [
  "allay-core",
  "allay-net",
  "lexopt",
+ "minicbor",
  "rustix",
  "tempfile",
  "tokio",

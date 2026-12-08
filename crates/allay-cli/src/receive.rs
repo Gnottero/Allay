@@ -1,36 +1,21 @@
+use std::io::ErrorKind;
 use std::net::SocketAddr;
-use std::sync::Arc;
-use std::time::Duration;
 
-use allay_core::{
-    IncomingText, Offer, Request, beacon, displayable, receive_request, remove_stale_partials,
-};
-use allay_net::{Advertisement, Fingerprint, Listener, Purpose, local_addresses};
+use allay_core::{IncomingText, Request, displayable, remove_stale_partials};
+use allay_net::{Fingerprint, Listener, Purpose, local_addresses};
 use tokio::net::TcpStream;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::time::{Instant, sleep_until};
 use tokio_rustls::server::TlsStream;
 
+use crate::control::Client;
+use crate::intake::{
+    Arrival, KEEP_PARTIAL, VISIBLE_FOR, Waiting, advertise, announcement, describe, listen,
+    stranger,
+};
 use crate::local::Local;
-use crate::progress::{Meter, count, size};
+use crate::progress::Meter;
 use crate::prompt::confirm;
-use crate::{Failure, args, discover};
-
-/// How long `--visible` lets unpaired devices make offers.
-const VISIBLE_FOR: Duration = Duration::from_secs(10 * 60);
-/// How long the files of an interrupted transfer are kept.
-const KEEP_PARTIAL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
-/// Connections being set up or waiting their turn.
-const MAX_WAITING: usize = 8;
-
-/// An offer waiting its turn.
-struct Waiting {
-    address: SocketAddr,
-    peer: Fingerprint,
-    request: Request<TlsStream<TcpStream>>,
-    /// Frees a place for another connection when dropped.
-    _place: OwnedSemaphorePermit,
-}
+use crate::{Failure, args};
 
 pub async fn run(options: args::Receive) -> Result<(), Failure> {
     if !options.dir.is_dir() {
@@ -40,9 +25,17 @@ pub async fn run(options: args::Receive) -> Result<(), Failure> {
     if let Err(error) = remove_stale_partials(&options.dir, KEEP_PARTIAL) {
         eprintln!("cannot clear old partial files: {error}");
     }
-    let listener = Listener::bind(options.port, &local.identity, Purpose::Transfer)
-        .await
-        .map_err(|e| format!("cannot listen on port {}: {e}", options.port))?;
+    let listener = match Listener::bind(options.port, &local.identity, &[Purpose::Transfer]).await {
+        Ok(listener) => listener,
+        Err(error) => {
+            if error.kind() == ErrorKind::AddrInUse && Client::connect().await?.is_some() {
+                return Err("the Allay service is already receiving on this port. \
+                     Stop `allay daemon` to receive here instead"
+                    .into());
+            }
+            return Err(format!("cannot listen on port {}: {error}", options.port).into());
+        }
+    };
     let port = listener.port()?;
 
     println!("Receiving into {}", options.dir.display());
@@ -59,11 +52,15 @@ pub async fn run(options: args::Receive) -> Result<(), Failure> {
     let mut visible = options.visible || options.yes;
     let advertisement = advertise(&local, port, visible);
     let until = Instant::now() + VISIBLE_FOR;
-    let mut offers = listen(listener);
+    let mut arrivals = listen(listener);
 
     loop {
         let waiting = tokio::select! {
-            waiting = offers.recv() => waiting.ok_or("stopped listening")?,
+            arrival = arrivals.recv() => match arrival.ok_or("stopped listening")? {
+                Arrival::Offer(waiting) => *waiting,
+                // Not listened for here.
+                Arrival::Pairing(..) => continue,
+            },
             // `--yes` has no time limit.
             _ = sleep_until(until), if visible && !options.yes => {
                 visible = false;
@@ -84,66 +81,6 @@ pub async fn run(options: args::Receive) -> Result<(), Failure> {
             Err(error) => eprintln!("{address}: {error}"),
         }
     }
-}
-
-fn announcement(local: &Local, visible: bool) -> std::io::Result<Vec<(String, String)>> {
-    let devices = local.store.devices()?;
-    let shown = visible.then(|| (local.name.as_str(), local.identity.fingerprint()));
-    beacon(&devices, shown)
-}
-
-/// Receiving works without discovery, so a failure is only reported.
-fn advertise(local: &Local, port: u16, visible: bool) -> Option<Advertisement> {
-    if !discover::enabled() {
-        return None;
-    }
-    announcement(local, visible)
-        .and_then(|properties| Advertisement::start(port, &properties))
-        .inspect_err(|error| eprintln!("not discoverable: {error}"))
-        .ok()
-}
-
-/// Sets connections up concurrently, so that an idle one holds nobody up.
-fn listen(listener: Listener) -> mpsc::Receiver<Waiting> {
-    let (offers, receiver) = mpsc::channel(MAX_WAITING);
-    let places = Arc::new(Semaphore::new(MAX_WAITING));
-    tokio::spawn(async move {
-        loop {
-            let pending = match listener.accept().await {
-                Ok(pending) => pending,
-                Err(error) => {
-                    eprintln!("cannot accept a connection: {error}");
-                    sleep(Duration::from_secs(1)).await;
-                    continue;
-                }
-            };
-            // With no place left, the connection is dropped.
-            let Ok(place) = Arc::clone(&places).try_acquire_owned() else {
-                continue;
-            };
-            let offers = offers.clone();
-            tokio::spawn(async move {
-                let address = pending.address();
-                let connection = match pending.handshake().await {
-                    Ok(connection) => connection,
-                    Err(error) => return eprintln!("{address}: {error}"),
-                };
-                match receive_request(connection.stream).await {
-                    Ok(request) => {
-                        let waiting = Waiting {
-                            address,
-                            peer: connection.peer,
-                            request,
-                            _place: place,
-                        };
-                        let _ = offers.send(waiting).await;
-                    }
-                    Err(error) => eprintln!("{address}: {error}"),
-                }
-            });
-        }
-    });
-    receiver
 }
 
 enum Outcome {
@@ -193,11 +130,9 @@ async fn handle(
             }
         }
         None => {
-            let print = peer.to_string();
             eprintln!(
-                "Unpaired device calling itself {:?} ({address}, {}) offers {}",
-                offer.sender,
-                &print[..16],
+                "{} offers {}",
+                stranger(&offer.sender, address, peer),
                 describe(offer)
             );
             if !options.yes && !confirm("Accept?").await? {
@@ -237,12 +172,7 @@ async fn text(
     let from = match paired {
         Some(name) => name,
         None => {
-            let print = peer.to_string();
-            let from = format!(
-                "Unpaired device calling itself {:?} ({address}, {})",
-                incoming.sender(),
-                &print[..16]
-            );
+            let from = stranger(incoming.sender(), address, peer);
             if !yes {
                 eprintln!("{from} wants to send text");
                 if !confirm("Show it?").await? {
@@ -256,24 +186,4 @@ async fn text(
     eprintln!("{from} says:");
     println!("{}", displayable(&incoming.accept().await));
     Ok(Outcome::Done)
-}
-
-fn describe(offer: &Offer) -> String {
-    format!(
-        "{} and {}, {}: {}",
-        count(offer.files, "file"),
-        count(offer.dirs, "folder"),
-        size(offer.bytes),
-        listed(&offer.names)
-    )
-}
-
-/// The first few names, and how many are left.
-fn listed(names: &[String]) -> String {
-    const SHOWN: usize = 5;
-    let shown = names[..names.len().min(SHOWN)].join(", ");
-    match names.len().saturating_sub(SHOWN) {
-        0 => shown,
-        more => format!("{shown} and {more} more"),
-    }
 }

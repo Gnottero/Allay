@@ -66,7 +66,9 @@ pub async fn nearby() -> Result<(), Failure> {
     }
 
     if seen.is_empty() {
-        println!("Nothing found. A device appears while `allay receive` runs on it.");
+        println!(
+            "Nothing found. A device appears while `allay daemon` or `allay receive` runs on it."
+        );
     }
     for entry in seen.values() {
         println!("{entry}");

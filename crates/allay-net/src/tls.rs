@@ -54,6 +54,8 @@ pub struct Connection<S> {
     pub peer: Fingerprint,
     /// A secret unique to this connection, equal at both ends.
     pub binding: [u8; 32],
+    /// What it was opened for.
+    pub purpose: Purpose,
 }
 
 /// Reads who the other side is, and the session secret, from a finished
@@ -133,12 +135,13 @@ fn provider() -> Arc<CryptoProvider> {
 pub struct Listener {
     tcp: TcpListener,
     acceptor: TlsAcceptor,
-    purpose: Purpose,
+    purposes: Vec<Purpose>,
 }
 
 impl Listener {
-    /// Listens on every interface. Port 0 picks a free one.
-    pub async fn bind(port: u16, identity: &Identity, purpose: Purpose) -> io::Result<Self> {
+    /// Listens on every interface for the given `purposes`. Port 0 picks a free
+    /// one.
+    pub async fn bind(port: u16, identity: &Identity, purposes: &[Purpose]) -> io::Result<Self> {
         let provider = provider();
         let verifier = Arc::new(AnyClient {
             algorithms: provider.signature_verification_algorithms,
@@ -152,7 +155,7 @@ impl Listener {
                     .with_single_cert(certificates, key)
             })
             .map_err(io::Error::other)?;
-        config.alpn_protocols = vec![purpose.alpn().to_vec()];
+        config.alpn_protocols = purposes.iter().map(|p| p.alpn().to_vec()).collect();
         config.send_tls13_tickets = 0;
 
         // The IPv6 wildcard also accepts IPv4 on Linux.
@@ -165,7 +168,7 @@ impl Listener {
         Ok(Self {
             tcp,
             acceptor,
-            purpose,
+            purposes: purposes.to_vec(),
         })
     }
 
@@ -181,7 +184,7 @@ impl Listener {
             tcp,
             peer,
             acceptor: self.acceptor.clone(),
-            purpose: self.purpose,
+            purposes: self.purposes.clone(),
         })
     }
 }
@@ -191,7 +194,7 @@ pub struct Pending {
     tcp: TcpStream,
     peer: SocketAddr,
     acceptor: TlsAcceptor,
-    purpose: Purpose,
+    purposes: Vec<Purpose>,
 }
 
 impl Pending {
@@ -204,17 +207,19 @@ impl Pending {
     pub async fn handshake(self) -> io::Result<Connection<server::TlsStream<TcpStream>>> {
         self.tcp.set_nodelay(true)?;
         let stream = timeout(SETUP_TIMEOUT, self.acceptor.accept(self.tcp)).await??;
-        let state = stream.get_ref().1;
-        if state.alpn_protocol() != Some(self.purpose.alpn()) {
-            return Err(io::Error::other(
-                "the other side does not speak this protocol",
-            ));
-        }
+        let spoken = stream.get_ref().1.alpn_protocol();
+        let purpose = self
+            .purposes
+            .iter()
+            .copied()
+            .find(|purpose| spoken == Some(purpose.alpn()))
+            .ok_or_else(|| io::Error::other("the other side does not speak this protocol"))?;
         let (peer, binding) = session(stream.get_ref().1)?;
         Ok(Connection {
             stream,
             peer,
             binding,
+            purpose,
         })
     }
 }
@@ -256,6 +261,7 @@ pub async fn connect(
         stream,
         peer,
         binding,
+        purpose,
     })
 }
 
@@ -451,7 +457,7 @@ mod tests {
     fn both_sides_learn_who_the_other_is() {
         run(async {
             let (server_id, client_id) = (identity(), identity());
-            let listener = Listener::bind(0, &server_id, Purpose::Transfer)
+            let listener = Listener::bind(0, &server_id, &[Purpose::Transfer])
                 .await
                 .unwrap();
             let address = format!("127.0.0.1:{}", listener.port().unwrap());
@@ -491,7 +497,7 @@ mod tests {
     /// The error from connecting, with the listener running.
     fn refused(server: Purpose, client: Purpose, expected: Option<Fingerprint>) -> String {
         run(async {
-            let listener = Listener::bind(0, &identity(), server).await.unwrap();
+            let listener = Listener::bind(0, &identity(), &[server]).await.unwrap();
             let address = format!("127.0.0.1:{}", listener.port().unwrap());
             let client_id = identity();
             let accept = async { listener.accept().await?.handshake().await.map(|_| ()) };
@@ -513,8 +519,12 @@ mod tests {
     fn finds_the_right_key_among_addresses() {
         run(async {
             let (wanted, other, client) = (identity(), identity(), Arc::new(identity()));
-            let right = Listener::bind(0, &wanted, Purpose::Transfer).await.unwrap();
-            let wrong = Listener::bind(0, &other, Purpose::Transfer).await.unwrap();
+            let right = Listener::bind(0, &wanted, &[Purpose::Transfer])
+                .await
+                .unwrap();
+            let wrong = Listener::bind(0, &other, &[Purpose::Transfer])
+                .await
+                .unwrap();
             let address = |l: &Listener| format!("127.0.0.1:{}", l.port().unwrap());
             let serve = |listener: Listener| async move {
                 loop {

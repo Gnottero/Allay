@@ -1,0 +1,504 @@
+//! The service: receives in the background and takes orders over the control
+//! socket.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::fs::{self, DirBuilder, File, Permissions};
+use std::net::SocketAddr;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use allay_core::{
+    IncomingText, Request, Session, displayable, pair_as_responder, remove_stale_partials,
+};
+use allay_net::{Advertisement, Connection, Listener, Purpose, local_addresses};
+use tokio::io::AsyncReadExt;
+use tokio::net::{TcpStream, UnixListener, UnixStream};
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::{Semaphore, mpsc, oneshot};
+use tokio::task::{LocalSet, spawn_local};
+use tokio::time::{Instant, interval, sleep_until, timeout};
+use tokio_rustls::server::TlsStream;
+
+use crate::control::{self, Reply, Request as Order, Status};
+use crate::intake::{self, Arrival, KEEP_PARTIAL, VISIBLE_FOR, Waiting};
+use crate::local::Local;
+use crate::progress::{Meter, size};
+use crate::{Failure, args, pair};
+
+/// Transfers written at the same time.
+const MAX_ACTIVE: usize = 4;
+/// Requests from unpaired devices that may wait for an answer.
+const MAX_ASKING: usize = 4;
+/// Shorter than a sender waits, so that it hears why.
+const ASK_FOR: Duration = Duration::from_secs(4 * 60);
+/// How long pairing stays open.
+const PAIR_FOR: Duration = Duration::from_secs(5 * 60);
+
+type Stream = TlsStream<TcpStream>;
+
+struct Daemon {
+    local: Local,
+    dir: PathBuf,
+    port: u16,
+    advertisement: Option<Advertisement>,
+    active: Semaphore,
+    state: RefCell<State>,
+}
+
+#[derive(Default)]
+struct State {
+    next_id: u32,
+    /// What waits for the user's word.
+    asking: BTreeMap<u32, (String, oneshot::Sender<bool>)>,
+    visible_until: Option<Instant>,
+    /// Where pairing connections go, while someone waits for one.
+    pairing: Option<mpsc::Sender<(SocketAddr, Connection<Stream>)>>,
+}
+
+/// Runs until told to stop.
+pub async fn run(options: args::Daemon) -> Result<(), Failure> {
+    let local = Local::open()?;
+    let dir = match options.dir {
+        Some(dir) => dir,
+        None => {
+            let dir = download_dir()?;
+            fs::create_dir_all(&dir)?;
+            dir
+        }
+    };
+    if !dir.is_dir() {
+        return Err(format!("{} is not a folder", dir.display()).into());
+    }
+
+    let (control, _socket) = control_socket()?;
+    let both = [Purpose::Transfer, Purpose::Pairing];
+    let listener = Listener::bind(options.port, &local.identity, &both)
+        .await
+        .map_err(|e| format!("cannot listen on port {}: {e}", options.port))?;
+    let port = listener.port()?;
+    println!("Receiving into {}", dir.display());
+    println!("Listening on port {port}");
+
+    let advertisement = intake::advertise(&local, port, false);
+    let daemon = Rc::new(Daemon {
+        local,
+        dir,
+        port,
+        advertisement,
+        active: Semaphore::new(MAX_ACTIVE),
+        state: RefCell::default(),
+    });
+
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    // Dropping the set drops every transfer, which keeps what can be resumed.
+    let tasks = LocalSet::new();
+    let serving = tasks.run_until(async {
+        let mut arrivals = intake::listen(listener);
+        let mut daily = interval(Duration::from_secs(24 * 60 * 60));
+        loop {
+            tokio::select! {
+                arrival = arrivals.recv() => match arrival.ok_or("stopped listening")? {
+                    Arrival::Offer(waiting) => {
+                        spawn_local(Rc::clone(&daemon).receive(*waiting));
+                    }
+                    Arrival::Pairing(address, connection) => daemon.route(address, *connection),
+                },
+                client = control.accept() => {
+                    spawn_local(Rc::clone(&daemon).obey(client?.0));
+                }
+                _ = daily.tick() => {
+                    if let Err(error) = remove_stale_partials(&daemon.dir, KEEP_PARTIAL) {
+                        eprintln!("cannot clear old partial files: {error}");
+                    }
+                }
+            }
+        }
+    });
+    tokio::select! {
+        result = serving => result,
+        _ = terminate.recv() => Ok(()),
+        _ = interrupt.recv() => Ok(()),
+    }
+}
+
+/// Removes the socket when the service ends. The lock is held until then.
+struct Socket {
+    path: PathBuf,
+    _lock: File,
+}
+
+impl Drop for Socket {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn control_socket() -> Result<(UnixListener, Socket), Failure> {
+    let folder = control::folder()?;
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&folder)?;
+    fs::set_permissions(&folder, Permissions::from_mode(0o700))?;
+    let lock = File::create(folder.join("daemon.lock"))?;
+    if lock.try_lock().is_err() {
+        return Err("the Allay service is already running".into());
+    }
+    // We hold the lock, so a socket still there is left over.
+    let path = folder.join(control::SOCKET);
+    let _ = fs::remove_file(&path);
+    let listener = UnixListener::bind(&path)?;
+    fs::set_permissions(&path, Permissions::from_mode(0o600))?;
+    Ok((listener, Socket { path, _lock: lock }))
+}
+
+/// The user's download folder, which may have a translated name.
+fn download_dir() -> Result<PathBuf, Failure> {
+    let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+    let home = PathBuf::from(set("HOME").ok_or("HOME is not set; give --dir")?);
+    let config = set("XDG_CONFIG_HOME").map_or_else(|| home.join(".config"), PathBuf::from);
+    let listed = fs::read_to_string(config.join("user-dirs.dirs")).unwrap_or_default();
+    Ok(listed_download_dir(&listed, &home).unwrap_or_else(|| home.join("Downloads")))
+}
+
+/// Reads `XDG_DOWNLOAD_DIR="$HOME/..."` from the text of `user-dirs.dirs`.
+fn listed_download_dir(listed: &str, home: &Path) -> Option<PathBuf> {
+    let value = listed
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("XDG_DOWNLOAD_DIR="))?
+        .trim_matches('"');
+    let dir = match value.strip_prefix("$HOME/") {
+        Some(rest) => home.join(rest),
+        None => PathBuf::from(value),
+    };
+    // Pointing it at the home folder is how it is switched off.
+    (dir.is_absolute() && dir != home).then_some(dir)
+}
+
+impl Daemon {
+    fn visible(&self) -> Option<Duration> {
+        let until = self.state.borrow().visible_until?;
+        until
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())
+    }
+
+    /// Announces the current devices and visibility.
+    fn announce(&self) {
+        let Some(advertisement) = &self.advertisement else {
+            return;
+        };
+        let updated = intake::announcement(&self.local, self.visible().is_some())
+            .and_then(|properties| advertisement.update(&properties));
+        if let Err(error) = updated {
+            eprintln!("cannot update the announcement: {error}");
+        }
+    }
+
+    fn set_visible(self: &Rc<Self>, on: bool) {
+        let until = on.then(|| Instant::now() + VISIBLE_FOR);
+        self.state.borrow_mut().visible_until = until;
+        self.announce();
+        if let Some(until) = until {
+            let daemon = Rc::clone(self);
+            spawn_local(async move {
+                sleep_until(until).await;
+                // Not if it was switched again meanwhile.
+                if daemon.state.borrow().visible_until == Some(until) {
+                    daemon.set_visible(false);
+                }
+            });
+        }
+    }
+
+    async fn receive(self: Rc<Self>, waiting: Waiting) {
+        let address = waiting.address;
+        if let Err(error) = self.handle(waiting).await {
+            eprintln!("{address}: {error}");
+        }
+    }
+
+    async fn handle(&self, waiting: Waiting) -> Result<(), Failure> {
+        let Waiting {
+            address,
+            peer,
+            request,
+            _place,
+        } = waiting;
+        let paired = self.local.store.device(peer)?;
+
+        if paired.is_none() {
+            let what = match &request {
+                Request::Files(incoming) => format!(
+                    "{} offers {}",
+                    intake::stranger(&incoming.offer().sender, address, peer),
+                    intake::describe(incoming.offer())
+                ),
+                Request::Text(incoming) => format!(
+                    "{} wants to send text",
+                    intake::stranger(incoming.sender(), address, peer)
+                ),
+            };
+            let refusal = match self.visible() {
+                None => Some("the two devices are not paired, and the receiver is not visible"),
+                Some(_) => self.ask(what).await.err(),
+            };
+            if let Some(why) = refusal {
+                match request {
+                    Request::Files(incoming) => incoming.decline(why).await?,
+                    Request::Text(incoming) => incoming.decline(why).await?,
+                }
+                return Err(format!("refused: {why}").into());
+            }
+        }
+
+        let name = paired.map(|device| device.name);
+        match request {
+            Request::Text(incoming) => self.text(incoming, name, address).await,
+            Request::Files(incoming) => {
+                let offer = incoming.offer();
+                let bytes = offer.bytes;
+                let from = name.clone().unwrap_or_else(|| address.to_string());
+                println!("{from} sends {}", intake::describe(offer));
+                // Only paired devices are told our addresses, and only their
+                // interrupted transfers are kept.
+                let (mine, resume_for) = match &name {
+                    Some(_) => {
+                        if let Some(theirs) = &offer.addresses {
+                            self.local.store.learn_addresses(peer, theirs)?;
+                        }
+                        (local_addresses(self.port), Some(peer))
+                    }
+                    None => (Vec::new(), None),
+                };
+                let _turn = self.active.acquire().await?;
+                let mut meter = None;
+                let paths = incoming
+                    .accept(&self.dir, mine, resume_for, |progress| {
+                        meter.get_or_insert_with(Meter::quiet).update(progress)
+                    })
+                    .await?;
+                let summary = meter.map_or_else(|| size(bytes), |meter| meter.finish(bytes));
+                println!("Received {summary} from {from}");
+                for path in paths {
+                    println!("{}", path.display());
+                }
+                Ok(())
+            }
+        }
+    }
+
+    async fn text(
+        &self,
+        incoming: IncomingText<Stream>,
+        name: Option<String>,
+        address: SocketAddr,
+    ) -> Result<(), Failure> {
+        let from = name.unwrap_or_else(|| address.to_string());
+        println!("{from} says:");
+        println!("{}", displayable(&incoming.accept().await));
+        Ok(())
+    }
+
+    /// Waits for the user to decide. The error says why the answer is no.
+    async fn ask(&self, what: String) -> Result<(), &'static str> {
+        let (id, answer) = {
+            let mut state = self.state.borrow_mut();
+            if state.asking.len() >= MAX_ASKING {
+                return Err("too many requests are waiting for an answer");
+            }
+            state.next_id += 1;
+            let id = state.next_id;
+            let (sender, answer) = oneshot::channel();
+            println!("{what}\n  allay accept {id}, or allay reject {id}");
+            state.asking.insert(id, (what, sender));
+            (id, answer)
+        };
+        let answer = timeout(ASK_FOR, answer).await;
+        self.state.borrow_mut().asking.remove(&id);
+        match answer {
+            Ok(Ok(true)) => Ok(()),
+            Ok(Ok(false)) => Err("the receiver said no"),
+            _ => Err("nobody answered"),
+        }
+    }
+
+    /// Hands a pairing connection to whoever waits for one.
+    fn route(&self, address: SocketAddr, connection: Connection<Stream>) {
+        let taken = self
+            .state
+            .borrow()
+            .pairing
+            .as_ref()
+            .is_some_and(|waiting| waiting.try_send((address, connection)).is_ok());
+        if !taken {
+            eprintln!("{address}: refused pairing, as nobody is waiting to pair");
+        }
+    }
+
+    /// Serves one command line client.
+    async fn obey(self: Rc<Self>, mut client: UnixStream) {
+        // The folder already keeps others out; this does not depend on it.
+        let allowed = client
+            .peer_cred()
+            .is_ok_and(|peer| own_uid() == Some(peer.uid()));
+        if !allowed {
+            return;
+        }
+        let _ = self.converse(&mut client).await;
+    }
+
+    async fn converse(self: &Rc<Self>, client: &mut UnixStream) -> Result<(), Failure> {
+        let Order::Hello { version } = control::read(client).await? else {
+            return Ok(());
+        };
+        let hello = Reply::Hello {
+            version: control::VERSION,
+        };
+        control::write(client, &hello).await?;
+        if version != control::VERSION {
+            return Ok(());
+        }
+
+        loop {
+            let reply = match control::read(client).await? {
+                Order::Status => Reply::Status(self.status()),
+                Order::Answer { id, accept } => {
+                    let asked = self.state.borrow_mut().asking.remove(&id);
+                    if asked.is_some_and(|(_, answer)| answer.send(accept).is_ok()) {
+                        Reply::Done
+                    } else {
+                        let message = format!("nothing is waiting with number {id}");
+                        Reply::Error { message }
+                    }
+                }
+                Order::Visible { on } => {
+                    self.set_visible(on);
+                    Reply::Done
+                }
+                Order::Reload => {
+                    self.announce();
+                    Reply::Done
+                }
+                Order::Pair => match self.pair(client).await {
+                    Ok(name) => Reply::Paired { name },
+                    Err(error) => Reply::Error {
+                        message: error.to_string(),
+                    },
+                },
+                Order::Hello { .. } | Order::Confirm { .. } => Reply::Error {
+                    message: "unexpected request".into(),
+                },
+            };
+            control::write(client, &reply).await?;
+        }
+    }
+
+    fn status(&self) -> Status {
+        let waiting = self
+            .state
+            .borrow()
+            .asking
+            .iter()
+            .map(|(&id, (what, _))| (id, what.clone()))
+            .collect();
+        Status {
+            dir: self.dir.display().to_string(),
+            port: self.port,
+            visible: self.visible().map(|left| left.as_secs()),
+            waiting,
+        }
+    }
+
+    /// Waits for a device to pair, showing the code to `client`.
+    async fn pair(self: &Rc<Self>, client: &mut UnixStream) -> Result<String, Failure> {
+        let (sender, mut connections) = mpsc::channel(1);
+        {
+            let mut state = self.state.borrow_mut();
+            // One that has stopped waiting left a closed channel behind.
+            if state
+                .pairing
+                .as_ref()
+                .is_some_and(|other| !other.is_closed())
+            {
+                return Err("pairing is already waiting elsewhere".into());
+            }
+            state.pairing = Some(sender);
+        }
+        control::write(client, &Reply::Listening { port: self.port }).await?;
+
+        let paired = async {
+            loop {
+                let (address, connection) = connections.recv().await.ok_or("stopped")?;
+                let session = Session {
+                    initiator: connection.peer,
+                    responder: self.local.identity.fingerprint(),
+                    binding: connection.binding,
+                };
+                match pair_as_responder(connection.stream, session).await {
+                    Ok(pairing) => return Ok::<_, Failure>((pairing, connection.peer)),
+                    // A failed attempt must not end the wait.
+                    Err(error) => eprintln!("{address}: {error}"),
+                }
+            }
+        };
+        let mut gone = [0];
+        let (pairing, peer) = tokio::select! {
+            paired = timeout(PAIR_FOR, paired) => paired.map_err(|_| "nobody tried to pair")??,
+            // The client sends nothing until asked, so this means it left.
+            _ = client.read(&mut gone) => return Err("cancelled".into()),
+        };
+
+        let code = Reply::Code {
+            code: pairing.code(),
+        };
+        control::write(client, &code).await?;
+        let Order::Confirm { yes } = control::read(client).await? else {
+            return Err("expected an answer".into());
+        };
+        let mine = local_addresses(self.port);
+        let details = pairing.finish(yes, &self.local.name, mine).await?;
+        let name = pair::remember(&self.local, details, peer.0, None)?;
+        println!("Paired with {name}");
+        self.announce();
+        Ok(name)
+    }
+}
+
+/// Our own user id: the owner of our entry in `/proc`.
+fn own_uid() -> Option<u32> {
+    fs::metadata("/proc/self").map(|m| m.uid()).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_translated_download_folder() {
+        let home = Path::new("/home/a");
+        let listed =
+            "# comment\nXDG_DESKTOP_DIR=\"$HOME/D\"\nXDG_DOWNLOAD_DIR=\"$HOME/Scaricati\"\n";
+        assert_eq!(
+            listed_download_dir(listed, home),
+            Some(home.join("Scaricati"))
+        );
+        assert_eq!(
+            listed_download_dir("XDG_DOWNLOAD_DIR=\"/data/in\"", home),
+            Some("/data/in".into())
+        );
+        assert_eq!(
+            listed_download_dir("XDG_DOWNLOAD_DIR=\"$HOME/\"", home),
+            None
+        );
+        assert_eq!(
+            listed_download_dir("XDG_DOWNLOAD_DIR=\"relative\"", home),
+            None
+        );
+        assert_eq!(listed_download_dir("", home), None);
+    }
+}

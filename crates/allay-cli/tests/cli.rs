@@ -326,7 +326,8 @@ fn an_idle_connection_holds_nobody_up() {
     let (_source, folder) = sample();
     let dest = TempDir::new().unwrap();
     let mut process = Process::receive(&receiver, dest.path(), &[]);
-    let _idle: Vec<_> = (0..3)
+    // One less than a single address may hold.
+    let _idle: Vec<_> = (0..2)
         .map(|_| std::net::TcpStream::connect(&process.address).unwrap())
         .collect();
 
@@ -355,4 +356,174 @@ fn sends_text_between_paired_devices() {
 fn takes_text_or_files_not_both() {
     let out = Device::new().run(&["send", "host", "file", "--text", "x"]);
     assert_eq!(out.status.code(), Some(2));
+}
+
+// The service.
+
+fn daemon(device: &Device, dir: &Path) -> Process {
+    Process::start(device, &["daemon", "--dir", dir.to_str().unwrap()])
+}
+
+fn stdout(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Sends a file to the service in the background.
+fn offer(from: &Device, to: &Process, extra: &[&str], path: &Path) -> std::process::Child {
+    from.command()
+        .arg("send")
+        .args(extra)
+        .arg(&to.address)
+        .arg(path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+#[test]
+fn the_service_takes_files_and_text_from_paired_devices() {
+    let (receiver, sender) = paired();
+    let (_source, folder) = sample();
+    let dest = TempDir::new().unwrap();
+    let mut service = daemon(&receiver, dest.path());
+
+    for _ in 0..2 {
+        let out = sender.send(&service, &[], &folder);
+        assert!(out.status.success(), "{out:?}");
+    }
+    // The second copy did not replace the first.
+    assert_eq!(entries(dest.path()), 2);
+
+    let out = sender.run(&["send", &service.address, "--text", "a note"]);
+    assert!(out.status.success(), "{out:?}");
+    service.line("a note");
+}
+
+#[test]
+fn the_service_asks_about_guests_only_while_visible() {
+    let receiver = Device::new();
+    let guest = Device::new();
+    let (_source, folder) = sample();
+    let dest = TempDir::new().unwrap();
+    let mut service = daemon(&receiver, dest.path());
+    let print = fingerprint(&receiver);
+    let pin = ["--fingerprint", print.as_str()];
+
+    let out = guest.send(&service, &pin, &folder);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not visible"));
+
+    assert!(receiver.run(&["visible"]).status.success());
+    for (number, answer, succeeds) in [("1", "reject", false), ("2", "accept", true)] {
+        let mut sending = offer(&guest, &service, &pin, &folder);
+        service.line(&format!("allay accept {number}"));
+        assert!(stdout(&receiver.run(&["status"])).contains("offers"));
+        let out = receiver.run(&[answer, number]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(sending.wait().unwrap().success(), succeeds);
+    }
+    assert_eq!(entries(dest.path()), 1);
+    assert!(!receiver.run(&["accept", "2"]).status.success());
+
+    assert!(receiver.run(&["visible", "off"]).status.success());
+    assert!(stdout(&receiver.run(&["status"])).contains("Only paired"));
+}
+
+#[test]
+fn a_waiting_guest_does_not_hold_up_paired_devices() {
+    let (receiver, sender) = paired();
+    let guest = Device::new();
+    let (_source, folder) = sample();
+    let dest = TempDir::new().unwrap();
+    let mut service = daemon(&receiver, dest.path());
+    let print = fingerprint(&receiver);
+
+    assert!(receiver.run(&["visible"]).status.success());
+    let mut waiting = offer(&guest, &service, &["--fingerprint", &print], &folder);
+    service.line("allay accept 1");
+
+    let out = sender.send(&service, &[], &folder);
+    assert!(out.status.success(), "{out:?}");
+    waiting.kill().unwrap();
+    let _ = waiting.wait();
+}
+
+#[test]
+fn pairing_goes_through_the_running_service() {
+    let receiver = Device::new();
+    let joining = Device::new();
+    let dest = TempDir::new().unwrap();
+    let service = daemon(&receiver, dest.path());
+
+    // No --port: the service already has the one for this device.
+    let mut waiting = receiver
+        .command()
+        .arg("pair")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(waiting.stdout.take().unwrap()).lines();
+    assert!(lines.next().unwrap().unwrap().starts_with("Listening"));
+
+    let mut other = joining
+        .command()
+        .args(["pair", &service.address])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    other.stdin.take().unwrap().write_all(b"y\n").unwrap();
+    waiting.stdin.take().unwrap().write_all(b"y\n").unwrap();
+    assert!(other.wait().unwrap().success());
+    assert!(waiting.wait().unwrap().success());
+
+    assert_eq!(receiver.list().lines().count(), 1);
+    assert!(receiver.list().contains(' '));
+    assert_eq!(joining.list().lines().count(), 1);
+}
+
+#[test]
+fn there_is_one_service_and_it_says_when_it_is_in_the_way() {
+    let device = Device::new();
+    let out = device.run(&["status"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not running"));
+
+    let dest = TempDir::new().unwrap();
+    let dir = dest.path().to_str().unwrap();
+    let service = daemon(&device, dest.path());
+    let port = service.address.rsplit(':').next().unwrap();
+
+    let out = device.run(&["daemon", "--dir", dir, "--port", "0"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("already running"));
+    let out = device.run(&["receive", "--dir", dir, "--port", port]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("allay daemon"));
+}
+
+#[test]
+fn one_address_cannot_take_every_place() {
+    use std::io::Read;
+
+    let device = Device::new();
+    let dest = TempDir::new().unwrap();
+    let service = daemon(&device, dest.path());
+    let connect = || std::net::TcpStream::connect(&service.address).unwrap();
+
+    let _held: Vec<_> = (0..3).map(|_| connect()).collect();
+    let mut extra = connect();
+    extra
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    // Closed at once, long before the set-up timeout.
+    assert!(matches!(extra.read(&mut [0]), Ok(0) | Err(_)));
+}
+
+/// The fingerprint a device shows when receiving.
+fn fingerprint(device: &Device) -> String {
+    let dir = TempDir::new().unwrap();
+    let mut process = Process::receive(device, dir.path(), &[]);
+    process.line("Fingerprint: ")
 }

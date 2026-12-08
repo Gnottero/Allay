@@ -22,6 +22,14 @@ impl Meter {
         }
     }
 
+    /// Measures without drawing, for the service's log.
+    pub fn quiet() -> Self {
+        Self {
+            terminal: false,
+            ..Self::new()
+        }
+    }
+
     pub fn update(&mut self, progress: Progress) {
         // The first report comes before anything is moved.
         self.had.get_or_insert(progress.bytes);
