@@ -1,6 +1,6 @@
 [package]
-name = "wisp-cli"
-description = "The wisp command line tool and daemon"
+name = "allay-core"
+description = "Allay transfer engine, pairing, trust and history"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,7 +10,3 @@ publish.workspace = true
 
 [lints]
 workspace = true
-
-[[bin]]
-name = "wisp"
-path = "src/main.rs"

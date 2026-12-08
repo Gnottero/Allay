@@ -1,6 +1,6 @@
 [package]
-name = "wisp-proto"
-description = "Wisp wire protocol: messages and framing, without I/O"
+name = "allay-cli"
+description = "The allay command line tool and daemon"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,3 +10,7 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[[bin]]
+name = "allay"
+path = "src/main.rs"

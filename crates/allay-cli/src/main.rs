@@ -1,9 +1,9 @@
-//! The `wisp` command line tool.
+//! The `allay` command line tool.
 
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-Usage: wisp [OPTIONS]
+Usage: allay [OPTIONS]
 
 Options:
   -h, --help     Print this help
@@ -17,9 +17,9 @@ fn main() -> ExitCode {
 
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] | ["-h" | "--help"] => println!("{USAGE}"),
-        ["-V" | "--version"] => println!("wisp {}", env!("CARGO_PKG_VERSION")),
+        ["-V" | "--version"] => println!("allay {}", env!("CARGO_PKG_VERSION")),
         _ => {
-            eprintln!("wisp: unknown arguments\n\n{USAGE}");
+            eprintln!("allay: unknown arguments\n\n{USAGE}");
             return ExitCode::from(2);
         }
     }

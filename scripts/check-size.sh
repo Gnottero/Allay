@@ -4,8 +4,8 @@ set -eu
 cd "$(dirname "$0")/.."
 
 budget=5000000
-cargo build --release --locked -p wisp-cli
-size=$(stat -c %s "${CARGO_TARGET_DIR:-target}/release/wisp")
+cargo build --release --locked -p allay-cli
+size=$(stat -c %s "${CARGO_TARGET_DIR:-target}/release/allay")
 
-echo "wisp: $size bytes (budget $budget)"
+echo "allay: $size bytes (budget $budget)"
 [ "$size" -le "$budget" ]

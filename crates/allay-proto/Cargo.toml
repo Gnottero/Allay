@@ -1,6 +1,6 @@
 [package]
-name = "wisp-net"
-description = "Wisp transport, discovery and address book"
+name = "allay-proto"
+description = "Allay wire protocol: messages and framing, without I/O"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
