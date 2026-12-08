@@ -25,6 +25,21 @@ cargo test --workspace --locked
 
 The tests start a private D-Bus bus, so they need `dbus-daemon` installed.
 
+## Fuzzing
+
+The decoders, the path check and the handling of received text are fuzzed. This
+needs a nightly toolchain and `cargo install cargo-fuzz`:
+
+```sh
+cd fuzz
+cargo +nightly fuzz list
+mkdir -p corpus/path
+cargo +nightly fuzz run path corpus/path seeds/path -- -max_total_time=300
+```
+
+A crash leaves its input in `fuzz/artifacts/`. Shrink it with
+`cargo +nightly fuzz tmin`, fix the cause and add the input as a unit test.
+
 ## Rules
 
 - `allay-proto` and `allay-core` contain no platform code.
