@@ -1,16 +1,17 @@
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 
-use allay_core::{IncomingText, Request, displayable, remove_stale_partials};
+use allay_core::{Content, Direction, IncomingText, Request, displayable, remove_stale_partials};
 use allay_net::{Fingerprint, Listener, Purpose, local_addresses};
 use tokio::net::TcpStream;
 use tokio::time::{Instant, sleep_until};
 use tokio_rustls::server::TlsStream;
 
 use crate::control::Client;
+use crate::history::{self, Peer};
 use crate::intake::{
-    Arrival, KEEP_PARTIAL, VISIBLE_FOR, Waiting, advertise, announcement, describe, listen,
-    stranger,
+    Arrival, KEEP_PARTIAL, VISIBLE_FOR, Waiting, advertise, announcement, describe, listed, listen,
+    stored_names, stranger,
 };
 use crate::local::Local;
 use crate::progress::Meter;
@@ -116,12 +117,15 @@ async fn handle(
         Request::Files(incoming) => incoming,
         Request::Text(incoming) => {
             let name = paired.map(|device| device.name);
-            return text(incoming, name, peer, address, options.yes).await;
+            return text(incoming, local, name, peer, address, options.yes).await;
         }
     };
 
     let offer = incoming.offer();
-    let bytes = offer.bytes;
+    let (files, bytes) = (offer.files, offer.bytes);
+    let offered = listed(&offer.names);
+    let name = paired.as_ref().map(|device| device.name.as_str());
+    let source = Peer::new(name, &address.to_string(), peer);
     match &paired {
         Some(device) => {
             eprintln!("{} sends {}", device.name, describe(offer));
@@ -149,11 +153,28 @@ async fn handle(
         None => (Vec::new(), None),
     };
     let mut meter = Meter::new();
-    let paths = incoming
+    let stored = incoming
         .accept(&options.dir, mine, resume_for, |progress| {
             meter.update(progress)
         })
-        .await?;
+        .await;
+    let (names, folder, error) = match &stored {
+        Ok(paths) => {
+            // The files are stored, so nothing here may fail the transfer.
+            let folder = std::path::absolute(&options.dir).unwrap_or_else(|_| options.dir.clone());
+            let names = listed(&stored_names(paths));
+            (names, Some(folder.display().to_string()), None)
+        }
+        Err(error) => (offered, None, Some(error.to_string())),
+    };
+    let content = Content::Files {
+        files,
+        bytes,
+        names,
+        folder,
+    };
+    history::record(local, Direction::Received, &source, content, error);
+    let paths = stored?;
     eprintln!("Received {}", meter.finish(bytes));
     for path in paths {
         println!("{}", path.display());
@@ -164,11 +185,13 @@ async fn handle(
 /// Shows text from a paired device, or from a guest once allowed.
 async fn text(
     incoming: IncomingText<TlsStream<TcpStream>>,
+    local: &Local,
     paired: Option<String>,
     peer: Fingerprint,
     address: SocketAddr,
     yes: bool,
 ) -> Result<Outcome, Failure> {
+    let source = Peer::new(paired.as_deref(), &address.to_string(), peer);
     let from = match paired {
         Some(name) => name,
         None => {
@@ -183,7 +206,12 @@ async fn text(
             from
         }
     };
+    let text = incoming.accept().await;
+    let content = Content::Text {
+        bytes: text.len() as u64,
+    };
+    history::record(local, Direction::Received, &source, content, None);
     eprintln!("{from} says:");
-    println!("{}", displayable(&incoming.accept().await));
+    println!("{}", displayable(&text));
     Ok(Outcome::Done)
 }

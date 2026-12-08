@@ -1032,3 +1032,86 @@ fn picking_takes_no_receiver_or_fingerprint() {
         assert_eq!(out.status.code(), Some(2), "{args:?}");
     }
 }
+
+fn history(device: &Device) -> String {
+    let mut command = device.command();
+    stdout(&command.env("TZ", "UTC").arg("history").output().unwrap())
+}
+
+#[test]
+fn both_sides_remember_what_was_transferred() {
+    let (receiver, sender) = paired();
+    assert_eq!(history(&sender), "Nothing sent or received yet\n");
+
+    let (_source, folder) = sample();
+    let dest = TempDir::new().unwrap();
+    let mut service = daemon(&receiver, dest.path());
+    assert!(sender.send(&service, &[], &folder).status.success());
+    service.line("Received ");
+    send_text(&sender, &service, "a secret word");
+    service.line("a secret word");
+
+    let name = peer_name(&sender);
+    let sent = history(&sender);
+    let lines: Vec<_> = sent.lines().collect();
+    assert_eq!(lines.len(), 2, "{sent}");
+    let files = format!("  sent to {name}: 1 file, 8 B: folder");
+    assert!(lines[0].ends_with(&files), "{sent}");
+    assert!(lines[1].ends_with(&format!("  sent to {name}: text, 13 B")));
+    // A date and a time, not seconds.
+    assert!(lines[0].starts_with("20"), "{sent}");
+
+    let name = peer_name(&receiver);
+    let received = history(&receiver);
+    let files = format!(
+        "  received from {name}: 1 file, 8 B: folder (in {})",
+        dest.path().display()
+    );
+    assert!(
+        received.lines().next().unwrap().ends_with(&files),
+        "{received}"
+    );
+    assert!(received.contains("text, 13 B"), "{received}");
+
+    // The text itself is not kept by either.
+    for device in [&sender, &receiver] {
+        let file = fs::read_to_string(device.0.path().join("history")).unwrap();
+        assert!(!file.contains("secret"), "{file}");
+    }
+}
+
+#[test]
+fn a_refused_stranger_leaves_no_history() {
+    let (receiver, stranger) = (Device::new(), Device::new());
+    let (_source, folder) = sample();
+    let dest = TempDir::new().unwrap();
+    let service = daemon(&receiver, dest.path());
+    let print = fingerprint(&receiver);
+    let out = stranger.send(&service, &["--fingerprint", &print], &folder);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(!receiver.0.path().join("history").exists());
+    // The sender remembers its attempt, and that it did not know the receiver.
+    let tried = history(&stranger);
+    assert!(
+        tried.contains("failed to send to unpaired 127.0.0.1:"),
+        "{tried}"
+    );
+    assert!(tried.contains("not visible"), "{tried}");
+}
+
+#[test]
+fn a_guest_is_remembered_as_one() {
+    let (receiver, guest) = (Device::new(), Device::new());
+    let (_source, folder) = sample();
+    let dest = TempDir::new().unwrap();
+    let mut process = Process::receive(&receiver, dest.path(), &["--yes"]);
+    let print = fingerprint(&receiver);
+    let out = guest.send(&process, &["--fingerprint", &print], &folder);
+    assert!(out.status.success(), "{out:?}");
+    assert!(process.succeeded());
+
+    let received = history(&receiver);
+    let who = "received from unpaired 127.0.0.1:";
+    assert!(received.contains(who), "{received}");
+    assert!(received.contains(&fingerprint(&guest)[..16]), "{received}");
+}

@@ -3,7 +3,7 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use allay_core::{Device, Error, displayable, scan, send, send_text};
+use allay_core::{Content as Record, Device, Direction, Error, displayable, scan, send, send_text};
 use allay_linux::{Notifications, pick};
 use allay_net::{
     Connection, DEFAULT_PORT, Fingerprint, Purpose, connect, connect_first, local_addresses,
@@ -14,9 +14,10 @@ use tokio::time::timeout;
 use tokio_rustls::client::TlsStream;
 
 use crate::args::Content;
+use crate::history::{self, Peer};
 use crate::local::{Local, enabled};
 use crate::progress::{Meter, count, size};
-use crate::{Failure, args, discover};
+use crate::{Failure, args, discover, intake};
 
 /// How long a send picked in a launcher may take before it is announced.
 const QUICK: Duration = Duration::from_secs(2);
@@ -101,7 +102,14 @@ async fn message(
     text: &str,
 ) -> Result<String, Failure> {
     let target = reach(local, to, fingerprint).await?;
-    send_text(target.connection.stream, &local.name, text).await?;
+    let peer = target.peer();
+    let sent = send_text(target.connection.stream, &local.name, text).await;
+    let content = Record::Text {
+        bytes: text.len() as u64,
+    };
+    let why = sent.as_ref().err().map(ToString::to_string);
+    history::record(local, Direction::Sent, &peer, content, why);
+    sent?;
     if let Some(device) = target.paired {
         local
             .store
@@ -138,6 +146,7 @@ async fn files(
         Some(_) => local_addresses(DEFAULT_PORT),
         None => Vec::new(),
     };
+    let peer = target.peer();
     // The clock starts at the first progress report, once the offer is accepted.
     let mut meter = None;
     let sent = send(
@@ -148,6 +157,14 @@ async fn files(
         |progress| meter.get_or_insert_with(Meter::new).update(progress),
     )
     .await;
+    let content = Record::Files {
+        files: manifest.files,
+        bytes: manifest.bytes,
+        names: intake::listed(manifest.names()),
+        folder: None,
+    };
+    let why = sent.as_ref().err().map(ToString::to_string);
+    history::record(local, Direction::Sent, &peer, content, why);
     let theirs = match sent {
         Ok(theirs) => theirs,
         // A paired receiver keeps what arrived over a broken connection.
@@ -183,6 +200,14 @@ struct Target {
     /// What to call it.
     label: String,
     paired: Option<Device>,
+}
+
+impl Target {
+    /// How to remember it.
+    fn peer(&self) -> Peer {
+        let name = self.paired.as_ref().map(|device| device.name.as_str());
+        Peer::new(name, &self.address, self.connection.peer)
+    }
 }
 
 /// Connects to a paired device by name, or else to an address.

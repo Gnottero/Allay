@@ -125,6 +125,20 @@ install -Dm755 dist/allay-nautilus.sh ~/.local/share/nautilus/scripts/"Send with
 
 Both entries must stay executable.
 
+### History
+
+```sh
+allay history               # the latest 20 transfers
+allay history --all
+```
+
+Each device keeps its own record of what it sent and received, including
+transfers that failed. It holds device names, file names, sizes and the folder
+files were saved in, but never the text of a message. Offers that were refused
+because the device was unpaired are not recorded by the receiver. The record is
+the `history` file next to your keys; delete it, and `history.1` if there is
+one, to clear it. It is kept to about 2 MB.
+
 ### Without pairing
 
 Start the receiver with `--visible`, which for 10 minutes asks you about offers

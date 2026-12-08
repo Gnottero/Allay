@@ -8,6 +8,7 @@ Usage:
   allay pair [--port PORT]          Wait for another device to pair
   allay pair ADDRESS                Pair with a waiting device
   allay devices                     List paired devices
+  allay history [--all]             What was sent and received lately
   allay nearby                      Look for devices on this network
   allay address NAME ADDRESS        Remember where a device can be reached
   allay forget NAME                 Stop trusting a device
@@ -48,6 +49,7 @@ pub enum Command {
     Version,
     Pair(Pair),
     Devices,
+    History { all: bool },
     Forget(String),
     Address(String, String),
     Nearby,
@@ -100,6 +102,11 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         Value(name) if name == "pair" => parse_pair(parser),
         Value(name) if name == "devices" => end(parser, Command::Devices),
         Value(name) if name == "nearby" => end(parser, Command::Nearby),
+        Value(name) if name == "history" => match parser.next()? {
+            None => Ok(Command::History { all: false }),
+            Some(Long("all")) => end(parser, Command::History { all: true }),
+            Some(other) => Err(other.unexpected()),
+        },
         Value(name) if name == "address" => {
             let name = word(&mut parser, "the device's name")?;
             let address = word(&mut parser, "the address")?;

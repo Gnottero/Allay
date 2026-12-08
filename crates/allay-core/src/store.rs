@@ -66,6 +66,11 @@ impl Store {
         Ok(Self { dir })
     }
 
+    /// The folder itself.
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     /// The secret called `name`, made by `make` the first time.
     pub fn secret(
         &self,
