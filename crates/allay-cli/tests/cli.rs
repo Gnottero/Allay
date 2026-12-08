@@ -527,3 +527,29 @@ fn fingerprint(device: &Device) -> String {
     let mut process = Process::receive(device, dir.path(), &[]);
     process.line("Fingerprint: ")
 }
+
+#[test]
+fn says_when_the_other_device_is_not_waiting_to_pair() {
+    let other = Device::new();
+    let dest = TempDir::new().unwrap();
+    let service = daemon(&other, dest.path());
+
+    let out = Device::new().run(&["pair", &service.address]);
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("not waiting to pair"), "{said}");
+}
+
+#[test]
+fn works_without_a_runtime_folder() {
+    let data = TempDir::new().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_allay"))
+        .arg("status")
+        .env_remove("ALLAY_HOME")
+        .env_remove("XDG_RUNTIME_DIR")
+        .env("XDG_DATA_HOME", data.path())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("not running"), "{said}");
+}

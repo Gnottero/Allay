@@ -1,6 +1,8 @@
 use std::net::SocketAddr;
 
-use allay_core::{Device, Pairing, PeerDetails, Session, pair_as_initiator, pair_as_responder};
+use allay_core::{
+    Device, Error, Pairing, PeerDetails, Session, pair_as_initiator, pair_as_responder,
+};
 use allay_net::{DEFAULT_PORT, Listener, Purpose, connect, local_addresses};
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -58,7 +60,17 @@ async fn initiate(local: &Local, address: &str) -> Result<(), Failure> {
         responder: connection.peer,
         binding: connection.binding,
     };
-    let pairing = pair_as_initiator(connection.stream, session).await?;
+    let pairing = match pair_as_initiator(connection.stream, session).await {
+        Ok(pairing) => pairing,
+        // A running service hangs up when nobody there is pairing.
+        Err(Error::Io(_)) => {
+            return Err(format!(
+                "{address} is not waiting to pair: run `allay pair` on that device first"
+            )
+            .into());
+        }
+        Err(error) => return Err(error.into()),
+    };
     complete(local, pairing, connection.peer.0, Some(host(address))).await
 }
 

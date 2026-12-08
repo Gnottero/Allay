@@ -141,7 +141,11 @@ pub struct Client(UnixStream);
 impl Client {
     /// `None` if no service is running.
     pub async fn connect() -> Result<Option<Self>, Failure> {
-        let Ok(stream) = UnixStream::connect(folder()?.join(SOCKET)).await else {
+        // Without a place for the socket there can be no service to find.
+        let Ok(folder) = folder() else {
+            return Ok(None);
+        };
+        let Ok(stream) = UnixStream::connect(folder.join(SOCKET)).await else {
             return Ok(None);
         };
         let mut client = Self(stream);
