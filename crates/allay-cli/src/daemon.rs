@@ -11,8 +11,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use allay_core::{
-    IncomingText, Offer, Request, Session, displayable, pair_as_responder, remove_stale_partials,
-    web_link,
+    Content, Direction, IncomingText, Offer, Request, Session, displayable, pair_as_responder,
+    remove_stale_partials, web_link,
 };
 use allay_linux::{Choice, Notifications, Pending, ReceivedText, Snapshot, Tray};
 use allay_net::{Advertisement, Connection, Fingerprint, Listener, Purpose, local_addresses};
@@ -25,6 +25,7 @@ use tokio::time::{Instant, interval, sleep_until, timeout};
 use tokio_rustls::server::TlsStream;
 
 use crate::control::{self, Reply, Request as Order, Status};
+use crate::history::{self, Peer};
 use crate::intake::{self, Arrival, KEEP_PARTIAL, VISIBLE_FOR, Waiting};
 use crate::local::{Local, enabled};
 use crate::progress::{Meter, count, size};
@@ -352,11 +353,13 @@ impl Daemon {
         }
 
         let name = paired.map(|device| device.name);
+        let source = Peer::new(name.as_deref(), &address.to_string(), peer);
         match request {
-            Request::Text(incoming) => self.text(incoming, name, address).await,
+            Request::Text(incoming) => self.text(incoming, name, address, source).await,
             Request::Files(incoming) => {
                 let offer = incoming.offer();
-                let bytes = offer.bytes;
+                let (files, bytes) = (offer.files, offer.bytes);
+                let offered = intake::listed(&offer.names);
                 let from = name.clone().unwrap_or_else(|| address.to_string());
                 println!("{from} sends {}", intake::describe(offer));
                 // Only paired devices are told our addresses, and only their
@@ -380,16 +383,28 @@ impl Daemon {
                 // Only what was let in is announced, so that strangers cannot
                 // fill the screen.
                 let paths = stored.inspect_err(|error| {
+                    let content = Content::Files {
+                        files,
+                        bytes,
+                        names: offered,
+                        folder: None,
+                    };
+                    let why = Some(error.to_string());
+                    history::record(&self.local, Direction::Received, &source, content, why);
                     self.desktop
                         .tell("Transfer failed", format!("From {from}: {error}"));
                 })?;
+                let names = intake::stored_names(&paths);
+                let content = Content::Files {
+                    files,
+                    bytes,
+                    names: intake::listed(&names),
+                    folder: Some(self.dir.display().to_string()),
+                };
+                // Before saying so, so that whoever hears can look it up.
+                history::record(&self.local, Direction::Received, &source, content, None);
                 let summary = meter.map_or_else(|| size(bytes), |meter| meter.finish(bytes));
                 println!("Received {summary} from {from}");
-                let names: Vec<_> = paths
-                    .iter()
-                    .filter_map(|path| path.file_name())
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .collect();
                 self.desktop.tell(
                     "Files received",
                     format!(
@@ -412,9 +427,14 @@ impl Daemon {
         incoming: IncomingText<Stream>,
         name: Option<String>,
         address: SocketAddr,
+        source: Peer,
     ) -> Result<(), Failure> {
         let from = name.unwrap_or_else(|| address.to_string());
         let text = incoming.accept().await;
+        let content = Content::Text {
+            bytes: text.len() as u64,
+        };
+        history::record(&self.local, Direction::Received, &source, content, None);
         println!("{from} says:");
         println!("{}", displayable(&text));
         self.keep(from, text);

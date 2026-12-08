@@ -112,6 +112,11 @@ fn root_name(source: &Path) -> std::io::Result<String> {
 }
 
 impl Manifest {
+    /// The names of the top-level items.
+    pub fn names(&self) -> &[String] {
+        &self.names
+    }
+
     /// Adds `source` and, for a folder, everything below it.
     fn add(&mut self, source: PathBuf, path: RelPath, meta: &Metadata) -> Result<(), Error> {
         let mut pending = vec![(source, path, meta.clone())];

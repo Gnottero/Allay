@@ -5,6 +5,7 @@
 
 mod beacon;
 mod error;
+mod history;
 mod pairing;
 mod random;
 mod receive;
@@ -18,6 +19,7 @@ mod wire;
 pub use allay_proto::Offer;
 pub use beacon::{beacon, recognise};
 pub use error::Error;
+pub use history::{Content, Direction, Entry};
 pub use pairing::{Pairing, PeerDetails, Session, pair_as_initiator, pair_as_responder};
 pub use receive::{Incoming, Request, receive_request};
 pub use send::send;

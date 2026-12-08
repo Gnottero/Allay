@@ -25,3 +25,4 @@ project follows [Semantic Versioning](https://semver.org).
   notification or the tray.
 - `allay send --pick` chooses the device in rofi, fuzzel, wofi or zenity, and
   context menu entries for Dolphin and GNOME Files use it.
+- `allay history` lists what was sent and received.

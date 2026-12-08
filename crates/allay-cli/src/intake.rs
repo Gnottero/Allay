@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -159,6 +160,15 @@ pub fn describe(offer: &Offer) -> String {
         // Names may hold characters that reorder what is read before accepting.
         displayable(&listed(&offer.names))
     )
+}
+
+/// What the new items ended up being called.
+pub fn stored_names(paths: &[PathBuf]) -> Vec<String> {
+    paths
+        .iter()
+        .filter_map(|path| path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .collect()
 }
 
 /// The first few names, and how many are left.

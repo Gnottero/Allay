@@ -5,6 +5,7 @@ mod control;
 mod daemon;
 mod devices;
 mod discover;
+mod history;
 mod intake;
 mod local;
 mod pair;
@@ -35,6 +36,7 @@ fn main() -> ExitCode {
         Command::Devices => return report(devices::list()),
         Command::Forget(name) => return run(async move { devices::forget(&name).await }),
         Command::Address(name, address) => return report(devices::add_address(&name, &address)),
+        Command::History { all } => return report(history::show(all)),
         Command::Nearby => return run(discover::nearby()),
         Command::Pair(options) => return run(pair::run(options)),
         Command::Send(options) => return run(send::run(options)),
