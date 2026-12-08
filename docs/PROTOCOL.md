@@ -85,7 +85,7 @@ device that connected, B the one that accepted.
 | 1 | Nonce | B | Nb |
 | 2 | Reveal | A | Na |
 | 3 | Confirm | both | whether the person saw matching codes |
-| 4 | Details | both | device name, discovery key |
+| 4 | Details | both | device name, a discovery key made for this pairing |
 
 B aborts if Na does not match the commitment. Both then show the code and send
 `Confirm`. `Details` is sent only by a side that has received a positive

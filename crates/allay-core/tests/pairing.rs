@@ -36,10 +36,7 @@ fn pair(accept: [bool; 2]) -> ([String; 2], [Outcome; 2]) {
         );
         let (a, b) = (a.unwrap(), b.unwrap());
         let codes = [a.code(), b.code()];
-        let (a, b) = tokio::join!(
-            a.finish(accept[0], "alice", [4; 32]),
-            b.finish(accept[1], "bob", [5; 32])
-        );
+        let (a, b) = tokio::join!(a.finish(accept[0], "alice"), b.finish(accept[1], "bob"));
         (codes, [a, b])
     })
 }
@@ -49,20 +46,11 @@ fn both_confirming_exchanges_details() {
     let ([first, second], [a, b]) = pair([true, true]);
     assert_eq!(first, second);
     assert_eq!(first.len(), 7);
-    assert_eq!(
-        a.unwrap(),
-        PeerDetails {
-            name: "bob".into(),
-            discovery_key: [5; 32]
-        }
-    );
-    assert_eq!(
-        b.unwrap(),
-        PeerDetails {
-            name: "alice".into(),
-            discovery_key: [4; 32]
-        }
-    );
+    let (a, b) = (a.unwrap(), b.unwrap());
+    assert_eq!((a.name.as_str(), b.name.as_str()), ("bob", "alice"));
+    // Each holds what the other made, and the two directions differ.
+    assert_eq!((a.their_key, b.their_key), (b.our_key, a.our_key));
+    assert_ne!(a.our_key, b.our_key);
 }
 
 #[test]
@@ -101,8 +89,9 @@ fn device(name: &str, key: u8) -> Device {
     Device {
         name: name.into(),
         key_hash: [key; 32],
-        discovery_key: [key; 32],
+        their_key: [key; 32],
         address: None,
+        our_key: [key + 100; 32],
     }
 }
 
@@ -120,12 +109,12 @@ fn remembers_and_forgets_devices() {
     assert!(store.device(Fingerprint([2; 32])).unwrap().is_some());
     assert!(store.device(Fingerprint([3; 32])).unwrap().is_none());
 
-    let before = store.discovery_key().unwrap();
+    let other = store.device(Fingerprint([2; 32])).unwrap();
     assert!(!store.forget("nobody").unwrap());
-    assert_eq!(store.discovery_key().unwrap(), before);
     assert!(store.forget("desk").unwrap());
     assert!(store.device(Fingerprint([1; 32])).unwrap().is_none());
-    assert_ne!(store.discovery_key().unwrap(), before);
+    // Forgetting one device leaves the others' keys as they were.
+    assert_eq!(store.device(Fingerprint([2; 32])).unwrap(), other);
 }
 
 #[test]

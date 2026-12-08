@@ -1,4 +1,4 @@
-//! What a device remembers: its secrets and the devices it is paired with.
+//! What a device remembers: its key and the devices it is paired with.
 
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
 use std::io::{self, Write};
@@ -10,11 +10,9 @@ use allay_proto::Fingerprint;
 use minicbor::{Decode, Encode};
 use rustix::fs::{FlockOperation, flock};
 
-use crate::random::random;
 use crate::send::printable;
 
 const DEVICES: &str = "devices";
-const DISCOVERY_KEY: &str = "discovery-key";
 
 /// A paired device.
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
@@ -25,12 +23,15 @@ pub struct Device {
     /// Hash of its public key: this is what makes it trusted.
     #[cbor(n(1), with = "minicbor::bytes")]
     pub key_hash: [u8; 32],
-    /// Lets us recognise it on a network.
+    /// Made by the other device for this pairing: lets us recognise it.
     #[cbor(n(2), with = "minicbor::bytes")]
-    pub discovery_key: [u8; 32],
+    pub their_key: [u8; 32],
     /// Where it was last reached, if known.
     #[n(3)]
     pub address: Option<String>,
+    /// Made by us for this pairing: lets the other device recognise us.
+    #[cbor(n(4), with = "minicbor::bytes")]
+    pub our_key: [u8; 32],
 }
 
 impl Device {
@@ -72,13 +73,6 @@ impl Store {
             }
             Err(e) => Err(e),
         }
-    }
-
-    /// The key that paired devices use to recognise this one.
-    pub fn discovery_key(&self) -> io::Result<[u8; 32]> {
-        self.secret(DISCOVERY_KEY, || Ok(random()?.to_vec()))?
-            .try_into()
-            .map_err(|_| io::Error::other("the discovery key is damaged"))
     }
 
     /// Every paired device.
@@ -125,9 +119,8 @@ impl Store {
 
     /// Stops trusting a device. Returns false if there is none by that name.
     ///
-    /// The discovery key is replaced, so the forgotten device can no longer
-    /// recognise this one. Other paired devices learn the new key when paired
-    /// again.
+    /// Its discovery keys go with it; other pairings have their own and are not
+    /// affected.
     pub fn forget(&self, name: &str) -> io::Result<bool> {
         let _lock = self.lock()?;
         let mut devices = self.devices()?;
@@ -137,10 +130,7 @@ impl Store {
             return Ok(false);
         }
         self.save(&devices)?;
-        match fs::remove_file(self.dir.join(DISCOVERY_KEY)) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-            _ => Ok(true),
-        }
+        Ok(true)
     }
 
     fn save(&self, devices: &[Device]) -> io::Result<()> {
