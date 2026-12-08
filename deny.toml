@@ -1,0 +1,23 @@
+# Checked in CI by cargo-deny.
+
+[graph]
+all-features = true
+
+[advisories]
+yanked = "deny"
+
+[licenses]
+# Add a licence here only after checking it is compatible with MIT OR Apache-2.0.
+allow = ["MIT", "Apache-2.0"]
+
+[licenses.private]
+ignore = false
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
