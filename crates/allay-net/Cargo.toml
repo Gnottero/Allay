@@ -15,10 +15,12 @@ workspace = true
 allay-proto = { path = "../allay-proto" }
 # Default features would add TLS 1.2 and PEM support.
 aws-lc-rs = "1"
+if-addrs = "0.15"
+mdns-sd = { version = "0.22", default-features = false, features = ["async"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
-tokio = { version = "1", features = ["net", "time"] }
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["io-util", "macros", "rt"] }
+tokio = { version = "1", features = ["io-util"] }

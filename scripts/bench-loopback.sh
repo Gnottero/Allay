@@ -30,7 +30,7 @@ peak() {
     echo "$best"
 }
 
-ALLAY_HOME="$work/receiver" "$allay" receive --once --yes --port 0 --dir "$work/out" >"$work/log" 2>&1 &
+ALLAY_DISCOVERY=off ALLAY_HOME="$work/receiver" "$allay" receive --once --yes --port 0 --dir "$work/out" >"$work/log" 2>&1 &
 receiver=$!
 while ! grep -q '^Fingerprint: ' "$work/log"; do sleep 0.05; done
 port=$(sed -n 's/^Listening on port //p' "$work/log")

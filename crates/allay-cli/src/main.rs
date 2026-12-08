@@ -2,6 +2,7 @@
 
 mod args;
 mod devices;
+mod discover;
 mod local;
 mod pair;
 mod progress;
@@ -29,6 +30,8 @@ fn main() -> ExitCode {
         Command::Version => println!("allay {}", env!("CARGO_PKG_VERSION")),
         Command::Devices => return report(devices::list()),
         Command::Forget(name) => return report(devices::forget(&name)),
+        Command::Address(name, address) => return report(devices::add_address(&name, &address)),
+        Command::Nearby => return run(discover::nearby()),
         Command::Pair(options) => return run(pair::run(options)),
         Command::Send(options) => return run(send::run(options)),
         Command::Receive(options) => return run(receive::run(options)),

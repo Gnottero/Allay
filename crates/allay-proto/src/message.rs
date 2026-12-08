@@ -25,6 +25,9 @@ pub struct Offer {
     /// Names of every top-level item. Binding: nothing outside them may follow.
     #[n(4)]
     pub names: Vec<String>,
+    /// Where the sender can be reached. Only told to paired devices.
+    #[n(5)]
+    pub addresses: Option<Vec<String>>,
 }
 
 /// A control message.
@@ -35,7 +38,11 @@ pub enum Message {
     Offer(#[n(0)] Offer),
     /// Receiver: send the items.
     #[n(1)]
-    Accept,
+    Accept {
+        /// Where the receiver can be reached. Only told to paired devices.
+        #[n(0)]
+        addresses: Option<Vec<String>>,
+    },
     /// Receiver: the offer is refused.
     #[n(2)]
     Decline {
@@ -122,8 +129,9 @@ mod tests {
                 dirs: 0,
                 bytes: 3,
                 names: vec!["a".into()],
+                addresses: None,
             }),
-            Message::Accept,
+            Message::Accept { addresses: None },
             Message::Decline {
                 reason: "no".into(),
             },

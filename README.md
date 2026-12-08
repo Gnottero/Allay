@@ -25,10 +25,19 @@ Both show a six digit code. Answer `y` on each only if the codes are the same.
 
 ```sh
 allay receive --dir ~/Downloads              # on the receiver
-allay send 192.168.1.20 photos/ report.pdf   # on the sender
+allay send laptop photos/ report.pdf         # on the sender, by device name
 ```
 
-Paired devices are accepted without questions. Existing files are never
+`allay devices` shows the names. On the same network the receiver is found
+automatically. Elsewhere, Allay tries the addresses the two devices have told
+each other, VPN ones included; you can add one yourself:
+
+```sh
+allay address laptop laptop.my-tailnet.ts.net
+```
+
+An address also works in place of a name. Paired devices are accepted without
+questions. Existing files are never
 overwritten, and symbolic links inside folders are skipped.
 
 ### Without pairing
@@ -40,15 +49,16 @@ from unpaired devices. The sender passes the fingerprint the receiver printed:
 allay send --fingerprint <fingerprint> 192.168.1.20 report.pdf
 ```
 
-`allay devices` lists paired devices and `allay forget <name>` removes one. Keys
+`allay nearby` lists what can be found on this network, `allay devices` lists
+paired devices and `allay forget <name>` removes one. Keys
 and the device list are kept in `~/.local/share/allay` (or `$ALLAY_HOME`).
 
 Current limits:
 
-- Devices are reached by address; discovery by name is not there yet.
-- Pairing is one way to remember an address: only the device that ran
-  `allay pair <address>` shows it in `allay devices`.
-- The port (47657, TCP) must be allowed by the receiver's firewall.
+- `allay receive` and `allay pair` use the same port, so not both at once.
+- A receiver announces the devices it was paired with when it started.
+- A firewall on the receiver must allow TCP port 47657, and UDP 5353 for
+  automatic discovery.
 - Interrupted transfers start again from the beginning. If the receiver is
   killed outright, a hidden `.allay-partial-*` folder may remain.
 

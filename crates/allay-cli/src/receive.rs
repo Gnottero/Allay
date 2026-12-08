@@ -1,15 +1,32 @@
-use std::time::{Duration, Instant};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
 
-use allay_core::{Offer, receive_offer};
-use allay_net::{Listener, Pending, Purpose};
+use allay_core::{Incoming, Offer, beacon, receive_offer};
+use allay_net::{Advertisement, Fingerprint, Listener, Purpose, local_addresses};
+use tokio::net::TcpStream;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::time::{Instant, sleep, sleep_until};
+use tokio_rustls::server::TlsStream;
 
 use crate::local::Local;
 use crate::progress::{Meter, count, size};
 use crate::prompt::confirm;
-use crate::{Failure, args};
+use crate::{Failure, args, discover};
 
 /// How long `--visible` lets unpaired devices make offers.
 const VISIBLE_FOR: Duration = Duration::from_secs(10 * 60);
+/// Connections being set up or waiting their turn.
+const MAX_WAITING: usize = 8;
+
+/// An offer waiting its turn.
+struct Waiting {
+    address: SocketAddr,
+    peer: Fingerprint,
+    incoming: Incoming<TlsStream<TcpStream>>,
+    /// Frees a place for another connection when dropped.
+    _place: OwnedSemaphorePermit,
+}
 
 pub async fn run(options: args::Receive) -> Result<(), Failure> {
     if !options.dir.is_dir() {
@@ -19,9 +36,10 @@ pub async fn run(options: args::Receive) -> Result<(), Failure> {
     let listener = Listener::bind(options.port, &local.identity, Purpose::Transfer)
         .await
         .map_err(|e| format!("cannot listen on port {}: {e}", options.port))?;
+    let port = listener.port()?;
 
     println!("Receiving into {}", options.dir.display());
-    println!("Listening on port {}", listener.port()?);
+    println!("Listening on port {port}");
     println!("Fingerprint: {}", local.identity.fingerprint());
     if options.yes {
         println!("Accepting from anyone without asking");
@@ -31,12 +49,26 @@ pub async fn run(options: args::Receive) -> Result<(), Failure> {
         println!("Only paired devices may send");
     }
 
-    let started = Instant::now();
+    let mut visible = options.visible || options.yes;
+    let advertisement = advertise(&local, port, visible);
+    let until = Instant::now() + VISIBLE_FOR;
+    let mut offers = listen(listener);
+
     loop {
-        let pending = listener.accept().await?;
-        let address = pending.address();
-        let guests = options.yes || (options.visible && started.elapsed() < VISIBLE_FOR);
-        match handle(pending, &local, &options, guests).await {
+        let waiting = tokio::select! {
+            waiting = offers.recv() => waiting.ok_or("stopped listening")?,
+            // `--yes` has no time limit.
+            _ = sleep_until(until), if visible && !options.yes => {
+                visible = false;
+                println!("No longer visible to unpaired devices");
+                if let Some(advertisement) = &advertisement {
+                    advertisement.update(&announcement(&local, false)?)?;
+                }
+                continue;
+            }
+        };
+        let address = waiting.address;
+        match handle(waiting, &local, &options, port, visible).await {
             // Not something to act on: keep waiting, even with `--once`.
             Ok(Outcome::Ignored(why)) => eprintln!("{address}: {why}"),
             Ok(Outcome::Done) if options.once => return Ok(()),
@@ -47,30 +79,88 @@ pub async fn run(options: args::Receive) -> Result<(), Failure> {
     }
 }
 
+fn announcement(local: &Local, visible: bool) -> std::io::Result<Vec<(String, String)>> {
+    let devices = local.store.devices()?;
+    let shown = visible.then(|| (local.name.as_str(), local.identity.fingerprint()));
+    beacon(&devices, shown)
+}
+
+/// Receiving works without discovery, so a failure is only reported.
+fn advertise(local: &Local, port: u16, visible: bool) -> Option<Advertisement> {
+    if !discover::enabled() {
+        return None;
+    }
+    announcement(local, visible)
+        .and_then(|properties| Advertisement::start(port, &properties))
+        .inspect_err(|error| eprintln!("not discoverable: {error}"))
+        .ok()
+}
+
+/// Sets connections up concurrently, so that an idle one holds nobody up.
+fn listen(listener: Listener) -> mpsc::Receiver<Waiting> {
+    let (offers, receiver) = mpsc::channel(MAX_WAITING);
+    let places = Arc::new(Semaphore::new(MAX_WAITING));
+    tokio::spawn(async move {
+        loop {
+            let pending = match listener.accept().await {
+                Ok(pending) => pending,
+                Err(error) => {
+                    eprintln!("cannot accept a connection: {error}");
+                    sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
+            };
+            // With no place left, the connection is dropped.
+            let Ok(place) = Arc::clone(&places).try_acquire_owned() else {
+                continue;
+            };
+            let offers = offers.clone();
+            tokio::spawn(async move {
+                let address = pending.address();
+                let connection = match pending.handshake().await {
+                    Ok(connection) => connection,
+                    Err(error) => return eprintln!("{address}: {error}"),
+                };
+                match receive_offer(connection.stream).await {
+                    Ok(incoming) => {
+                        let waiting = Waiting {
+                            address,
+                            peer: connection.peer,
+                            incoming,
+                            _place: place,
+                        };
+                        let _ = offers.send(waiting).await;
+                    }
+                    Err(error) => eprintln!("{address}: {error}"),
+                }
+            });
+        }
+    });
+    receiver
+}
+
 enum Outcome {
     Done,
     Ignored(Failure),
 }
 
 async fn handle(
-    pending: Pending,
+    waiting: Waiting,
     local: &Local,
     options: &args::Receive,
-    guests: bool,
+    port: u16,
+    visible: bool,
 ) -> Result<Outcome, Failure> {
-    let address = pending.address();
-    let connection = match pending.handshake().await {
-        Ok(connection) => connection,
-        Err(error) => return Ok(Outcome::Ignored(error.into())),
-    };
-    let incoming = match receive_offer(connection.stream).await {
-        Ok(incoming) => incoming,
-        Err(error) => return Ok(Outcome::Ignored(error.into())),
-    };
+    let Waiting {
+        address,
+        peer,
+        incoming,
+        _place,
+    } = waiting;
 
     // Read each time, so that new pairings count at once.
-    let paired = local.store.device(connection.peer)?;
-    if paired.is_none() && !guests {
+    let paired = local.store.device(peer)?;
+    if paired.is_none() && !visible {
         incoming
             .decline("the two devices are not paired, and the receiver is not visible")
             .await?;
@@ -80,9 +170,14 @@ async fn handle(
     let offer = incoming.offer();
     let bytes = offer.bytes;
     match &paired {
-        Some(device) => eprintln!("{} sends {}", device.name, describe(offer)),
+        Some(device) => {
+            eprintln!("{} sends {}", device.name, describe(offer));
+            if let Some(theirs) = &offer.addresses {
+                local.store.learn_addresses(peer, theirs)?;
+            }
+        }
         None => {
-            let print = connection.peer.to_string();
+            let print = peer.to_string();
             eprintln!(
                 "Unpaired device calling itself {:?} ({address}, {}) offers {}",
                 offer.sender,
@@ -96,9 +191,13 @@ async fn handle(
         }
     }
 
+    let mine = match paired {
+        Some(_) => local_addresses(port),
+        None => Vec::new(),
+    };
     let mut meter = Meter::new();
     let paths = incoming
-        .accept(&options.dir, |progress| meter.update(progress))
+        .accept(&options.dir, mine, |progress| meter.update(progress))
         .await?;
     eprintln!("Received {}", meter.finish(bytes));
     for path in paths {

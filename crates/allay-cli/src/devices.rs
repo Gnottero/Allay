@@ -8,9 +8,21 @@ pub fn list() -> Result<(), Failure> {
     }
     for device in devices {
         let print = device.fingerprint().to_string();
-        let address = device.address.as_deref().unwrap_or("");
-        println!("{:24} {}  {address}", device.name, &print[..16]);
+        println!(
+            "{:24} {}  {}",
+            device.name,
+            &print[..16],
+            device.candidates().join(", ")
+        );
     }
+    Ok(())
+}
+
+pub fn add_address(name: &str, address: &str) -> Result<(), Failure> {
+    if !Local::open()?.store.add_address(name, address)? {
+        return Err(format!("no paired device is called {name:?}").into());
+    }
+    println!("Will try {name} at {address}");
     Ok(())
 }
 

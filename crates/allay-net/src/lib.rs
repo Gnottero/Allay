@@ -5,10 +5,12 @@
 //! fingerprint, and **the caller decides whether to trust it**. A completed
 //! handshake on its own says nothing about who is there.
 
+mod discovery;
 mod tls;
 
 pub use allay_proto::{Fingerprint, InvalidFingerprint};
-pub use tls::{Connection, Identity, Listener, Pending, Purpose, connect};
+pub use discovery::{Advertisement, Browser, Found, local_addresses};
+pub use tls::{Connection, Identity, Listener, Pending, Purpose, connect, connect_first};
 
 /// Port a receiver listens on unless told otherwise.
 pub const DEFAULT_PORT: u16 = 47657;

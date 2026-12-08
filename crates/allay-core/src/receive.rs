@@ -17,7 +17,7 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
 
 use crate::send::printable;
 use crate::wire::{Reader, Writer};
-use crate::{Error, IDLE_TIMEOUT, Progress};
+use crate::{Error, IDLE_TIMEOUT, Progress, socket_addresses, told};
 
 /// How long a new connection has to make its offer.
 const OFFER_TIMEOUT: Duration = Duration::from_secs(10);
@@ -42,6 +42,7 @@ where
 
     // These are shown to the user before deciding.
     offer.sender = printable(&offer.sender).chars().take(64).collect();
+    offer.addresses = told(socket_addresses(offer.addresses.take()));
     for name in &offer.names {
         if name.contains('/') || RelPath::parse(name).is_err() {
             return Err(Error::Protocol("invalid name in offer".into()));
@@ -74,13 +75,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Incoming<S> {
     ///
     /// Nothing in `dest` is overwritten: items whose name is taken are renamed.
     /// Files appear there only once the whole transfer has succeeded. Returns
-    /// the paths of the new top-level items.
+    /// the paths of the new top-level items. `addresses` are where this device can
+    /// be reached, to tell a paired sender; leave empty for any other.
     pub async fn accept(
         mut self,
         dest: &Path,
+        addresses: Vec<String>,
         progress: impl FnMut(Progress),
     ) -> Result<Vec<PathBuf>, Error> {
-        match self.store(dest, progress).await {
+        match self.store(dest, addresses, progress).await {
             Ok(paths) => {
                 // The files are stored; losing this message does not undo that.
                 let _ = self.finish(&Message::Complete).await;
@@ -103,6 +106,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Incoming<S> {
     async fn store(
         &mut self,
         dest: &Path,
+        addresses: Vec<String>,
         mut progress: impl FnMut(Progress),
     ) -> Result<Vec<PathBuf>, Error> {
         let space = rustix::fs::statvfs(dest).map_err(io::Error::from)?;
@@ -118,7 +122,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Incoming<S> {
         // Everything is written inside a folder we have just created, so links
         // already present in `dest` can never redirect a write.
         let staging = Staging::create(dest)?;
-        self.writer.message(&Message::Accept).await?;
+        let addresses = told(addresses);
+        self.writer.message(&Message::Accept { addresses }).await?;
         self.writer.flush().await?;
 
         let mut done = Progress {
