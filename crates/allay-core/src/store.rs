@@ -141,10 +141,12 @@ impl Store {
         let Some(device) = devices.iter_mut().find(|d| d.key_hash == fingerprint.0) else {
             return Ok(());
         };
-        let mut merged = fresh.to_vec();
-        for old in device.addresses.iter().flatten() {
-            if !merged.contains(old) {
-                merged.push(old.clone());
+        let mut merged: Vec<String> = Vec::new();
+        // The fresh list can repeat itself: the address that worked is often one
+        // the device reports too.
+        for address in fresh.iter().chain(device.addresses.iter().flatten()) {
+            if !merged.contains(address) {
+                merged.push(address.clone());
             }
         }
         merged.truncate(12);
