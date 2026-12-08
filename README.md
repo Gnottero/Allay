@@ -3,34 +3,51 @@
 Send files, folders and text between your Android phone and Linux computers,
 nearby or far away. Written in Rust to stay small and fast.
 
-> **Status: early development.** Files can be sent between two Linux computers
-> from the command line. There are no releases yet, so build from source.
+> **Status: early development.** Linux computers can be paired and send files to
+> each other from the command line. There are no releases yet, so build from
+> source.
 
 See the [project plan](docs/PLAN.md) for the design and roadmap, and
 [CONTRIBUTING.md](CONTRIBUTING.md) to take part.
 
 ## Usage
 
-On the computer that receives:
+### Pair two computers, once
 
 ```sh
-allay receive --dir ~/Downloads
+allay pair                  # on one
+allay pair 192.168.1.20     # on the other, with the first one's address
 ```
 
-It prints a fingerprint. On the computer that sends, use it with the receiver's
-address:
+Both show a six digit code. Answer `y` on each only if the codes are the same.
+
+### Send
 
 ```sh
-allay send --fingerprint <fingerprint> 192.168.1.20 photos/ report.pdf
+allay receive --dir ~/Downloads              # on the receiver
+allay send 192.168.1.20 photos/ report.pdf   # on the sender
 ```
 
-The receiver is asked before anything is stored. Existing files are never
+Paired devices are accepted without questions. Existing files are never
 overwritten, and symbolic links inside folders are skipped.
+
+### Without pairing
+
+Start the receiver with `--visible`, which for 10 minutes asks you about offers
+from unpaired devices. The sender passes the fingerprint the receiver printed:
+
+```sh
+allay send --fingerprint <fingerprint> 192.168.1.20 report.pdf
+```
+
+`allay devices` lists paired devices and `allay forget <name>` removes one. Keys
+and the device list are kept in `~/.local/share/allay` (or `$ALLAY_HOME`).
 
 Current limits:
 
-- The fingerprint changes every time `allay receive` starts.
-- The sender is not authenticated yet: check the offer before accepting.
+- Devices are reached by address; discovery by name is not there yet.
+- Pairing is one way to remember an address: only the device that ran
+  `allay pair <address>` shows it in `allay devices`.
 - The port (47657, TCP) must be allowed by the receiver's firewall.
 - Interrupted transfers start again from the beginning. If the receiver is
   killed outright, a hidden `.allay-partial-*` folder may remain.
