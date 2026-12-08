@@ -85,21 +85,32 @@ Set `ALLAY_NOTIFICATIONS=off` or `ALLAY_TRAY=off` to run without either.
 allay send --pick report.pdf photos/
 ```
 
-This lists your paired devices in `rofi`, `fuzzel` or `wofi` (the first one
-installed) and sends to the one you choose. The outcome also arrives as a
+This lists your paired devices in `rofi`, `fuzzel`, `wofi` or a `zenity` dialog
+(the first one installed; on GNOME, `zenity`) and sends to the one you choose. The outcome also arrives as a
 notification, so no terminal is needed.
 
-For a "Send with Allay" entry in Dolphin's context menu, install the program
-where your session finds it, and the entry beside it. Run this in the source
-folder, after building:
+For a "Send with Allay" entry in your file manager's context menu, install the
+program, then the entry. Run these in the source folder, after building:
 
 ```sh
 install -Dm755 target/release/allay ~/.local/bin/allay
+```
+
+In Dolphin (KDE):
+
+```sh
 install -Dm755 dist/allay-dolphin.desktop ~/.local/share/kio/servicemenus/allay.desktop
 ```
 
-`~/.local/bin` must be on your `PATH`. The entry must stay executable, or Dolphin
-refuses to run it.
+`~/.local/bin` must be on your `PATH`.
+
+In Files (GNOME), where the entry is under **Scripts** and works in local folders:
+
+```sh
+install -Dm755 dist/allay-nautilus.sh ~/.local/share/nautilus/scripts/"Send with Allay"
+```
+
+Both entries must stay executable.
 
 ### Without pairing
 

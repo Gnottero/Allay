@@ -38,7 +38,7 @@ Receive options:
 Send options:
   -f, --fingerprint HEX  Send to this unpaired receiver
   -t, --text TEXT        Send a snippet of text or a link instead of files
-      --pick             Choose in rofi, fuzzel or wofi, and notify the outcome
+      --pick             Choose in a launcher or dialog, and notify the outcome
 
   -h, --help             Print this help
   -V, --version          Print the version";
