@@ -8,4 +8,4 @@ the old one.
 - [0002: CBOR for the wire format](0002-cbor-wire-format.md)
 - [0003: Use an existing VPN for long distance](0003-existing-vpn.md)
 - [0004: The project is called Allay](0004-name.md)
-- [0005: ring as the TLS crypto backend](0005-ring-crypto.md)
+- [0005: aws-lc-rs as the TLS crypto backend](0005-aws-lc-rs.md)

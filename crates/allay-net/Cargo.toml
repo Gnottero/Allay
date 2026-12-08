@@ -13,12 +13,12 @@ workspace = true
 
 [dependencies]
 allay-proto = { path = "../allay-proto" }
-# Default features would add a second crypto library and TLS 1.2.
-rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
-ring = "0.17"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+# Default features would add TLS 1.2 and PEM support.
+aws-lc-rs = "1"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 tokio = { version = "1", features = ["net", "time"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["io-util", "macros", "rt"] }

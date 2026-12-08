@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use allay_proto::ALPN;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms, ring};
+use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms, aws_lc_rs};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::server::ParsedCertificate;
 use rustls::version::TLS13;
@@ -49,17 +49,15 @@ impl Identity {
 fn fingerprint_of(certificate: &CertificateDer<'_>) -> Result<Fingerprint, rustls::Error> {
     let parsed = ParsedCertificate::try_from(certificate)?;
     let key = parsed.subject_public_key_info();
-    let hash = ::ring::digest::digest(&::ring::digest::SHA256, &key);
+    let hash = ::aws_lc_rs::digest::digest(&::aws_lc_rs::digest::SHA256, &key);
     let mut print = [0; 32];
     print.copy_from_slice(hash.as_ref());
     Ok(Fingerprint(print))
 }
 
 fn provider() -> Arc<CryptoProvider> {
-    // Deprecated for lacking post-quantum key exchange, see
-    // docs/decisions/0005.
-    #[allow(deprecated)]
-    Arc::new(ring::default_provider())
+    // Prefers the post-quantum hybrid X25519MLKEM768, see docs/decisions/0005.
+    Arc::new(aws_lc_rs::default_provider())
 }
 
 /// Accepts connections from senders.
@@ -263,6 +261,11 @@ mod tests {
             };
             let client = async {
                 let mut stream = connect(&address, expected).await?;
+                let group = stream.get_ref().1.negotiated_key_exchange_group();
+                assert_eq!(
+                    group.map(|group| group.name()),
+                    Some(rustls::NamedGroup::X25519MLKEM768)
+                );
                 stream.write_all(b"hello").await?;
                 stream.flush().await
             };

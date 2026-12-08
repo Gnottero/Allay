@@ -48,7 +48,8 @@ Current limits:
 
 ## Build from source
 
-You need [rustup](https://rustup.rs); it installs the pinned toolchain itself.
+You need [rustup](https://rustup.rs), which installs the pinned toolchain itself,
+and a C compiler.
 
 ```sh
 cargo build --release
