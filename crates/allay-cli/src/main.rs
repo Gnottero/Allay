@@ -40,7 +40,8 @@ fn main() -> ExitCode {
 }
 
 /// Runs a command until it finishes or the user presses Ctrl+C. Interrupting
-/// drops the command, which removes any partly received files.
+/// drops the command: a partly received transfer is then removed, or kept for
+/// resuming if it came from a paired device.
 fn run(command: impl Future<Output = Result<(), Failure>>) -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
