@@ -36,6 +36,15 @@ each other, VPN ones included; you can add one yourself:
 allay address laptop laptop.my-tailnet.ts.net
 ```
 
+To send the same thing to several devices at once, name each with `--to`; every
+other argument is then something to send:
+
+```sh
+allay send --to laptop --to desktop photos/ report.pdf
+```
+
+One that cannot be reached does not stop the others.
+
 Send a link or a snippet the same way; it is printed on the receiver:
 
 ```sh
@@ -86,8 +95,10 @@ allay send --pick report.pdf photos/
 ```
 
 This lists your paired devices in `rofi`, `fuzzel`, `wofi` or a `zenity` dialog
-(the first one installed; on GNOME, `zenity`) and sends to the one you choose. The outcome also arrives as a
-notification, so no terminal is needed.
+(the first one installed; on GNOME, `zenity`) and sends to the one you choose.
+For several, mark each with Shift+Enter in `rofi` and then press Enter, which
+sends to the marked ones only, or Ctrl+click them in `zenity`.
+The outcome also arrives as a notification, so no terminal is needed.
 
 A tiling window manager tiles the `zenity` dialog like any window, and a program
 cannot ask otherwise. To float it, add a rule for its title:

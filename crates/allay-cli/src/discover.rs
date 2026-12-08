@@ -19,24 +19,30 @@ pub fn enabled() -> bool {
     std::env::var_os("ALLAY_DISCOVERY").is_none_or(|value| value != "off")
 }
 
-/// Passes on the addresses at which `device` announces itself.
-pub async fn look_for(device: Device, addresses: mpsc::Sender<String>) {
-    if !enabled() {
+/// Passes on the addresses at which each wanted device announces itself, with
+/// one search for all of them.
+pub async fn look_for(wanted: Vec<(Device, mpsc::Sender<String>)>) {
+    if !enabled() || wanted.is_empty() {
         return;
     }
     let Ok(browser) = Browser::start() else {
         return;
     };
     let until = Instant::now() + LOOK_FOR;
-    let devices = [device];
+    let (devices, senders): (Vec<_>, Vec<_>) = wanted.into_iter().unzip();
     while let Ok(Some(found)) = timeout_at(until, browser.next()).await {
-        if recognise(&devices, |key| found.value(key)).is_none() {
+        let Some(device) = recognise(&devices, |key| found.value(key)) else {
             continue;
-        }
-        for address in &found.addresses {
-            if addresses.send(address.to_string()).await.is_err() {
-                return;
+        };
+        let known = devices.iter().zip(&senders);
+        for (_, sender) in known.filter(|(other, _)| other.key_hash == device.key_hash) {
+            for address in &found.addresses {
+                // Closed once that device has been reached.
+                let _ = sender.send(address.to_string()).await;
             }
+        }
+        if senders.iter().all(mpsc::Sender::is_closed) {
+            return;
         }
     }
 }

@@ -1,9 +1,13 @@
+use std::future::poll_fn;
 use std::path::PathBuf;
 use std::pin::pin;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
-use allay_core::{Content as Record, Device, Direction, Error, displayable, scan, send, send_text};
+use allay_core::{
+    Content as Record, Device, Direction, Error, Manifest, displayable, scan, send, send_text,
+};
 use allay_linux::{Notifications, pick};
 use allay_net::{
     Connection, DEFAULT_PORT, Fingerprint, Purpose, connect, connect_first, local_addresses,
@@ -23,18 +27,16 @@ use crate::{Failure, args, discover, intake};
 const QUICK: Duration = Duration::from_secs(2);
 
 pub async fn run(options: args::Send) -> Result<(), Failure> {
-    match &options.to {
-        Some(to) => {
-            let local = Local::open()?;
-            deliver(&local, to, options.fingerprint, &options.content).await?;
-            Ok(())
-        }
-        None => picked(&options.content).await,
+    if options.to.is_empty() {
+        return picked(&options.content).await;
     }
+    let local = Local::open()?;
+    let outcome = deliver(&local, &options.to, options.fingerprint, &options.content).await?;
+    outcome.failure()
 }
 
-/// Sends to a device chosen in a launcher. There may be no terminal to read, as
-/// when started by a file manager, so the outcome is also notified.
+/// Sends to the devices chosen in a launcher. There may be no terminal to read,
+/// as when started by a file manager, so the outcome is also notified.
 async fn picked(content: &Content) -> Result<(), Failure> {
     let (desktop, _) = if enabled("ALLAY_NOTIFICATIONS") {
         Notifications::start()
@@ -64,44 +66,127 @@ async fn choose_and_deliver(desktop: &Notifications, content: &Content) -> Resul
         }
         shown.push(name);
     }
-    let Some(chosen) = pick(shown).await? else {
+    let chosen = pick(shown).await?;
+    if chosen.is_empty() {
         eprintln!("Nothing sent");
         return Ok(());
-    };
-    let name = &devices[chosen].name;
+    }
+    let names: Vec<String> = chosen.iter().map(|&i| devices[i].name.clone()).collect();
 
-    let mut sending = pin!(deliver(&local, name, None, content));
-    let sent = match timeout(QUICK, &mut sending).await {
-        Ok(sent) => sent,
+    let mut sending = pin!(deliver(&local, &names, None, content));
+    let outcome = match timeout(QUICK, &mut sending).await {
+        Ok(outcome) => outcome,
         Err(_) => {
-            desktop.tell("Sending", format!("To {name}"));
+            desktop.tell("Sending", format!("To {}", names.join(", ")));
             sending.await
         }
-    };
-    desktop.tell("Sent", sent?);
-    Ok(())
+    }?;
+    if !outcome.sent.is_empty() {
+        desktop.tell("Sent", outcome.sent.join("\n"));
+    }
+    outcome.failure()
 }
 
-/// Sends, and says what went where.
-async fn deliver(
-    local: &Local,
-    to: &str,
-    fingerprint: Option<Fingerprint>,
-    content: &Content,
-) -> Result<String, Failure> {
-    match content {
-        Content::Files(paths) => files(local, to, fingerprint, paths).await,
-        Content::Text(text) => message(local, to, fingerprint, text).await,
+/// What became of a send: what went where, and what did not.
+struct Outcome {
+    sent: Vec<String>,
+    failed: Vec<String>,
+}
+
+impl Outcome {
+    fn failure(self) -> Result<(), Failure> {
+        match self.failed.is_empty() {
+            true => Ok(()),
+            false => Err(self.failed.join("\n").into()),
+        }
     }
 }
 
-async fn message(
+/// What to send, read once however many receive it.
+enum Load<'a> {
+    Files(Manifest),
+    Text(&'a str),
+}
+
+/// Sends to every receiver at the same time. One that fails does not stop the
+/// others.
+async fn deliver(
     local: &Local,
-    to: &str,
+    to: &[String],
     fingerprint: Option<Fingerprint>,
-    text: &str,
-) -> Result<String, Failure> {
-    let target = reach(local, to, fingerprint).await?;
+    content: &Content,
+) -> Result<Outcome, Failure> {
+    let load = match content {
+        Content::Files(paths) => Load::Files(read(paths)?),
+        Content::Text(text) => Load::Text(text),
+    };
+    let (routes, wanted) = routes(local, to, fingerprint)?;
+    let search = tokio::spawn(discover::look_for(wanted));
+    let several = to.len() > 1;
+    let sending = routes.into_iter().map(|route| {
+        let load = &load;
+        async move {
+            let target = reach(local, route, fingerprint).await?;
+            match load {
+                Load::Files(manifest) => files(local, target, manifest, several).await,
+                Load::Text(text) => message(local, target, text).await,
+            }
+        }
+    });
+    let results = together(sending.collect()).await;
+    search.abort();
+
+    let mut outcome = Outcome {
+        sent: Vec::new(),
+        failed: Vec::new(),
+    };
+    for (to, result) in to.iter().zip(results) {
+        match result {
+            Ok(sent) => outcome.sent.push(sent),
+            Err(error) if several => outcome.failed.push(format!("{to}: {error}")),
+            Err(error) => outcome.failed.push(error.to_string()),
+        }
+    }
+    Ok(outcome)
+}
+
+/// Runs the futures side by side on this task, and returns what each gave, in
+/// their order.
+async fn together<F: Future>(futures: Vec<F>) -> Vec<F::Output> {
+    let mut running: Vec<_> = futures.into_iter().map(|f| (Box::pin(f), None)).collect();
+    poll_fn(|context| {
+        let mut waiting = false;
+        for (future, output) in running.iter_mut().filter(|(_, output)| output.is_none()) {
+            match future.as_mut().poll(context) {
+                Poll::Ready(ready) => *output = Some(ready),
+                Poll::Pending => waiting = true,
+            }
+        }
+        if waiting {
+            Poll::Pending
+        } else {
+            Poll::Ready(())
+        }
+    })
+    .await;
+    running
+        .into_iter()
+        .filter_map(|(_, output)| output)
+        .collect()
+}
+
+fn read(paths: &[PathBuf]) -> Result<Manifest, Failure> {
+    let manifest = scan(paths)?;
+    for skipped in manifest.skipped.iter().take(10) {
+        eprintln!("skipping {}: {}", skipped.path.display(), skipped.reason);
+    }
+    if manifest.skipped.len() > 10 {
+        eprintln!("skipping {} more", manifest.skipped.len() - 10);
+    }
+    Ok(manifest)
+}
+
+async fn message(local: &Local, target: Target, text: &str) -> Result<String, Failure> {
     let peer = target.peer();
     let sent = send_text(target.connection.stream, &local.name, text).await;
     let content = Record::Text {
@@ -121,19 +206,10 @@ async fn message(
 
 async fn files(
     local: &Local,
-    to: &str,
-    fingerprint: Option<Fingerprint>,
-    paths: &[PathBuf],
+    target: Target,
+    manifest: &Manifest,
+    several: bool,
 ) -> Result<String, Failure> {
-    let manifest = scan(paths)?;
-    for skipped in manifest.skipped.iter().take(10) {
-        eprintln!("skipping {}: {}", skipped.path.display(), skipped.reason);
-    }
-    if manifest.skipped.len() > 10 {
-        eprintln!("skipping {} more", manifest.skipped.len() - 10);
-    }
-
-    let target = reach(local, to, fingerprint).await?;
     eprintln!(
         "Offering {} ({}) to {}, waiting for an answer...",
         count(manifest.files, "file"),
@@ -147,14 +223,16 @@ async fn files(
         None => Vec::new(),
     };
     let peer = target.peer();
+    // Progress lines of several transfers would overwrite each other.
+    let new_meter = if several { Meter::quiet } else { Meter::new };
     // The clock starts at the first progress report, once the offer is accepted.
     let mut meter = None;
     let sent = send(
         target.connection.stream,
         &local.name,
-        &manifest,
+        manifest,
         mine,
-        |progress| meter.get_or_insert_with(Meter::new).update(progress),
+        |progress| meter.get_or_insert_with(new_meter).update(progress),
     )
     .await;
     let content = Record::Files {
@@ -169,7 +247,12 @@ async fn files(
         Ok(theirs) => theirs,
         // A paired receiver keeps what arrived over a broken connection.
         Err(error @ (Error::Io(_) | Error::Timeout)) if target.paired.is_some() => {
-            return Err(format!("{error}. Send it again to continue").into());
+            // Sending to all again would give the others a second copy.
+            let again = match several {
+                true => format!("Send it again to {} only", target.label),
+                false => "Send it again".to_owned(),
+            };
+            return Err(format!("{error}. {again} to continue").into());
         }
         Err(error) => return Err(error.into()),
     };
@@ -179,8 +262,11 @@ async fn files(
         let fresh = [vec![target.address], theirs].concat();
         local.store.learn_addresses(device.fingerprint(), &fresh)?;
     }
-    let summary = meter.unwrap_or_else(Meter::new).finish(manifest.bytes);
-    eprintln!("Sent {summary}");
+    let summary = meter.unwrap_or_else(new_meter).finish(manifest.bytes);
+    match several {
+        true => eprintln!("Sent to {}: {summary}", target.label),
+        false => eprintln!("Sent {summary}"),
+    }
     let skipped = match manifest.skipped.len() {
         0 => String::new(),
         skipped => format!(", {skipped} skipped"),
@@ -191,6 +277,43 @@ async fn files(
         size(manifest.bytes),
         target.label
     ))
+}
+
+/// How to get to one receiver.
+enum Route {
+    /// A paired device, and the addresses it may be at as they are found.
+    Device(Device, mpsc::Receiver<String>),
+    Address(String),
+}
+
+/// A device to search the network for, and where to put what is found.
+type Wanted = (Device, mpsc::Sender<String>);
+
+/// Takes each of `to` as the name of a paired device, or else as an address.
+/// Also returns the devices to search the network for.
+fn routes(
+    local: &Local,
+    to: &[String],
+    fingerprint: Option<Fingerprint>,
+) -> Result<(Vec<Route>, Vec<Wanted>), Failure> {
+    let devices = local.store.devices()?;
+    let mut wanted = Vec::new();
+    let routes = to.iter().map(|to| {
+        let named = devices.iter().find(|d| d.name == *to);
+        let (Some(device), None) = (named, fingerprint) else {
+            return Route::Address(to.clone());
+        };
+        let (sender, candidates) = mpsc::channel(64);
+        // The name may itself resolve, as VPN host names do.
+        let known = device.candidates().into_iter().chain([device.name.clone()]);
+        for address in known {
+            let _ = sender.try_send(address);
+        }
+        wanted.push((device.clone(), sender));
+        Route::Device(device.clone(), candidates)
+    });
+    let routes = routes.collect();
+    Ok((routes, wanted))
 }
 
 /// A connection to a receiver we are willing to send to.
@@ -210,16 +333,17 @@ impl Target {
     }
 }
 
-/// Connects to a paired device by name, or else to an address.
+/// Connects to a paired device, or else to an address.
 async fn reach(
     local: &Local,
-    to: &str,
+    route: Route,
     fingerprint: Option<Fingerprint>,
 ) -> Result<Target, Failure> {
-    let named = local.store.devices()?.into_iter().find(|d| d.name == to);
-    if let (Some(device), None) = (named, fingerprint) {
-        return reach_device(local, device).await;
-    }
+    let to = match route {
+        Route::Device(device, candidates) => return reach_device(local, device, candidates).await,
+        Route::Address(address) => address,
+    };
+    let to = to.as_str();
 
     let connection = connect(to, &local.identity, Purpose::Transfer, fingerprint)
         .await
@@ -246,17 +370,13 @@ async fn reach(
 }
 
 /// Tries every address the device may be at, accepting only its key.
-async fn reach_device(local: &Local, device: Device) -> Result<Target, Failure> {
-    let (sender, candidates) = mpsc::channel(64);
-    // The name may itself resolve, as VPN host names do.
-    let known = device.candidates().into_iter().chain([device.name.clone()]);
-    for address in known {
-        let _ = sender.try_send(address);
-    }
-    let search = tokio::spawn(discover::look_for(device.clone(), sender));
+async fn reach_device(
+    local: &Local,
+    device: Device,
+    candidates: mpsc::Receiver<String>,
+) -> Result<Target, Failure> {
     let identity = Arc::clone(&local.identity);
     let connected = connect_first(candidates, identity, device.fingerprint()).await;
-    search.abort();
 
     let (connection, address) = connected.map_err(|e| {
         format!(
