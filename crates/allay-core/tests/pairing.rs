@@ -155,7 +155,7 @@ fn keeps_an_address_book() {
         .learn_addresses(print, &list(&["a:1", "b:1"]))
         .unwrap();
     store
-        .learn_addresses(print, &list(&["c:1", "a:1"]))
+        .learn_addresses(print, &list(&["c:1", "a:1", "c:1"]))
         .unwrap();
     assert!(store.add_address("laptop", "laptop.vpn").unwrap());
     assert!(!store.add_address("nobody", "x").unwrap());
