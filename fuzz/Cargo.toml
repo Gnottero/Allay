@@ -1,0 +1,48 @@
+# Fuzz targets, run with `cargo fuzz` on nightly. See CONTRIBUTING.md.
+[package]
+name = "allay-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+allay-core = { path = "../crates/allay-core" }
+allay-proto = { path = "../crates/allay-proto" }
+libfuzzer-sys = "0.4"
+
+# Not part of the main workspace: it needs a nightly compiler.
+[workspace]
+
+[[bin]]
+name = "frame"
+path = "fuzz_targets/frame.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "message"
+path = "fuzz_targets/message.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "pair_message"
+path = "fuzz_targets/pair_message.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "path"
+path = "fuzz_targets/path.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "text"
+path = "fuzz_targets/text.rs"
+test = false
+doc = false

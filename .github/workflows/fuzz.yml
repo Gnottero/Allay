@@ -1,0 +1,43 @@
+name: Fuzz
+
+# A short run when the code it covers changes, and a longer one each week.
+on:
+  pull_request:
+    paths:
+      - "crates/allay-proto/**"
+      - "crates/allay-core/src/text.rs"
+      - "fuzz/**"
+      - ".github/workflows/fuzz.yml"
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: fuzz
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install nightly and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo +nightly install cargo-fuzz --locked
+      - name: Run every target
+        env:
+          SECONDS_EACH: ${{ github.event_name == 'pull_request' && '60' || '600' }}
+        run: |
+          cd fuzz
+          for target in $(cargo +nightly fuzz list); do
+            mkdir -p "corpus/$target"
+            cargo +nightly fuzz run "$target" "corpus/$target" "seeds/$target" -- \
+              -max_total_time="$SECONDS_EACH"
+          done
+      - name: Keep what crashed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crashes
+          path: fuzz/artifacts
