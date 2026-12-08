@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Output, Stdio};
 
 use desktop::Desktop;
+use desktop::panel::Panel;
 use tempfile::TempDir;
 
 struct Device(TempDir);
@@ -25,6 +26,7 @@ impl Device {
         command.env("ALLAY_DISCOVERY", "off");
         // Nor show notifications on the real desktop.
         command.env("ALLAY_NOTIFICATIONS", "off");
+        command.env("ALLAY_TRAY", "off");
         command
     }
 
@@ -686,4 +688,81 @@ fn text_is_announced_without_its_markup() {
     assert_eq!(note.summary, "Text received");
     assert!(note.actions.is_empty());
     assert!(note.body.contains("&lt;a href=&quot;file:///&quot;&gt;"));
+}
+
+/// A service whose tray icon goes to `desktop`.
+fn daemon_with_tray(desktop: &Desktop, device: &Device, dir: &Path) -> Process {
+    let mut command = device.command();
+    command
+        .env_remove("ALLAY_TRAY")
+        .env("DBUS_SESSION_BUS_ADDRESS", &desktop.address)
+        .args(["daemon", "--dir", dir.to_str().unwrap()]);
+    Process::spawn(command)
+}
+
+#[test]
+fn the_tray_icon_appears_when_a_panel_starts_and_switches_visibility() {
+    let desktop = Desktop::without_server();
+    let device = Device::new();
+    let dest = TempDir::new().unwrap();
+    let _service = daemon_with_tray(&desktop, &device, dest.path());
+    // Long enough for the service to have found no panel.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let panel = Panel::start(&desktop.address);
+    assert_eq!(panel.status(), "Active");
+
+    let menu = panel.menu();
+    assert!(menu.find("Receiving from paired devices").is_some());
+    let switch = menu.find("Visible to unpaired devices for 10").unwrap();
+    assert!(!switch.checked);
+    panel.click(switch);
+    let menu = panel.menu_when(|menu| menu.find("Visible to unpaired devices (10").is_some());
+    assert!(stdout(&device.run(&["status"])).contains("Visible to unpaired"));
+
+    // Switched off elsewhere, the menu follows.
+    assert!(
+        menu.find("Visible to unpaired devices (10")
+            .unwrap()
+            .checked
+    );
+    assert!(device.run(&["visible", "off"]).status.success());
+    panel.menu_when(|menu| menu.find("Visible to unpaired devices for 10").is_some());
+}
+
+#[test]
+fn guests_can_be_answered_from_the_tray() {
+    let desktop = Desktop::without_server();
+    let receiver = Device::new();
+    let guest = Device::new();
+    let source = TempDir::new().unwrap();
+    let file = source.path().join("my_file.txt");
+    fs::write(&file, "hello").unwrap();
+    let dest = TempDir::new().unwrap();
+    let service = daemon_with_tray(&desktop, &receiver, dest.path());
+    let panel = Panel::start(&desktop.address);
+    assert!(receiver.run(&["visible"]).status.success());
+    let print = fingerprint(&receiver);
+    let pin = ["--fingerprint", print.as_str()];
+
+    for (answer, succeeds) in [("Reject", false), ("Accept", true)] {
+        let mut sending = offer(&guest, &service, &pin, &file);
+        let menu = panel.menu_when(|menu| menu.find("Unpaired ").is_some());
+        assert_eq!(panel.status(), "NeedsAttention");
+        let request = menu.find("Unpaired ").unwrap();
+        assert!(request.label.ends_with(": 1 file, 5 B"), "{request:?}");
+        // The underscore is doubled, or the menu would swallow it.
+        assert!(request.find("my__file.txt").is_some_and(|e| !e.enabled));
+        let buttons: Vec<_> = request
+            .children
+            .iter()
+            .filter(|entry| entry.enabled && !entry.label.is_empty())
+            .map(|entry| entry.label.as_str())
+            .collect();
+        assert_eq!(buttons, ["Reject", "Accept"]);
+        panel.click(request.find(answer).unwrap());
+        assert_eq!(sending.wait().unwrap().success(), succeeds);
+        panel.menu_when(|menu| menu.find("Unpaired ").is_none());
+        assert_eq!(panel.status(), "Active");
+    }
+    assert_eq!(entries(dest.path()), 1);
 }

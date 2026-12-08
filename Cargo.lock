@@ -37,7 +37,6 @@ version = "0.0.0"
 dependencies = [
  "allay-core",
  "futures-lite",
- "futures-util",
  "ksni",
  "tokio",
  "zbus",

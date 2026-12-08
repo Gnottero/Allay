@@ -1,5 +1,7 @@
-//! A private session bus with a stand-in for the notification server, so that
-//! tests can read what would be shown and click on it.
+//! A private session bus with stand-ins for the notification server and the
+//! panel, so that tests can read what would be shown and click on it.
+
+pub mod panel;
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
@@ -7,6 +9,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use tempfile::TempDir;
 use zbus::zvariant::OwnedValue;
 
 #[derive(Debug)]
@@ -64,6 +67,7 @@ impl Server {
 
 pub struct Desktop {
     bus: Child,
+    _folder: TempDir,
     pub address: String,
     events: mpsc::Receiver<Event>,
     // Both are `None` until the notification server runs.
@@ -80,8 +84,21 @@ impl Desktop {
 
     /// Only the bus, as early in a session.
     pub fn without_server() -> Self {
+        // No service folders, so that nothing installed here is ever started.
+        let folder = TempDir::new().unwrap();
+        let config = folder.path().join("bus.conf");
+        let text = format!(
+            "<busconfig><type>session</type><listen>unix:dir={}</listen>\
+             <auth>EXTERNAL</auth><policy context=\"default\">\
+             <allow send_destination=\"*\" eavesdrop=\"true\"/><allow eavesdrop=\"true\"/>\
+             <allow own=\"*\"/>\
+             </policy></busconfig>",
+            folder.path().display()
+        );
+        std::fs::write(&config, text).unwrap();
         let mut bus = Command::new("dbus-daemon")
-            .args(["--session", "--nofork", "--print-address"])
+            .arg(format!("--config-file={}", config.display()))
+            .args(["--nofork", "--print-address"])
             .stdout(Stdio::piped())
             .spawn()
             .expect("these tests need dbus-daemon");
@@ -94,6 +111,7 @@ impl Desktop {
         let (sender, events) = mpsc::channel();
         Self {
             bus,
+            _folder: folder,
             address,
             events,
             sender: Some(sender),
