@@ -20,6 +20,5 @@ thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "time"] }
 
 [dev-dependencies]
-blake3 = "1"
 tempfile = "3"
 tokio = { version = "1", features = ["rt"] }
