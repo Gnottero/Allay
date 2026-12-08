@@ -42,6 +42,8 @@ pub struct Manifest {
     pub dirs: u64,
     /// Total size of the files.
     pub bytes: u64,
+    /// Hash of every item's path, size and time.
+    pub(crate) id: [u8; 32],
     /// Entries left out, to report to the user.
     pub skipped: Vec<Skipped>,
 }
@@ -76,7 +78,24 @@ pub fn scan(sources: &[PathBuf]) -> Result<Manifest, Error> {
     if manifest.items.is_empty() {
         return Err(Error::Source("nothing to send".into()));
     }
+    manifest.id = identify(&manifest.items);
     Ok(manifest)
+}
+
+fn identify(items: &[Item]) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new_derive_key("allay 1 transfer id");
+    for item in items {
+        // Paths hold no NUL, so it separates them unambiguously.
+        hasher.update(item.path.as_str().as_bytes()).update(&[0]);
+        let (kind, size, mtime) = match item.kind {
+            Kind::Dir => (0, 0, None),
+            Kind::File { size, mtime } => (1, size, mtime),
+        };
+        hasher.update(&[kind]);
+        hasher.update(&size.to_be_bytes());
+        hasher.update(&mtime.unwrap_or(u64::MAX).to_be_bytes());
+    }
+    *hasher.finalize().as_bytes()
 }
 
 fn root_name(source: &Path) -> std::io::Result<String> {

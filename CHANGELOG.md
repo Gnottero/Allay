@@ -13,3 +13,4 @@ project follows [Semantic Versioning](https://semver.org).
 - Sending by device name: mDNS discovery that only paired devices can
   recognise, and an address book that also works over a VPN.
 - `allay nearby` and `allay address`.
+- Interrupted transfers between paired devices continue where they stopped.

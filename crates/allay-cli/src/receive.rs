@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use allay_core::{Incoming, Offer, beacon, receive_offer};
+use allay_core::{Incoming, Offer, beacon, receive_offer, remove_stale_partials};
 use allay_net::{Advertisement, Fingerprint, Listener, Purpose, local_addresses};
 use tokio::net::TcpStream;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
@@ -16,6 +16,8 @@ use crate::{Failure, args, discover};
 
 /// How long `--visible` lets unpaired devices make offers.
 const VISIBLE_FOR: Duration = Duration::from_secs(10 * 60);
+/// How long the files of an interrupted transfer are kept.
+const KEEP_PARTIAL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// Connections being set up or waiting their turn.
 const MAX_WAITING: usize = 8;
 
@@ -33,6 +35,9 @@ pub async fn run(options: args::Receive) -> Result<(), Failure> {
         return Err(format!("{} is not a folder", options.dir.display()).into());
     }
     let local = Local::open()?;
+    if let Err(error) = remove_stale_partials(&options.dir, KEEP_PARTIAL) {
+        eprintln!("cannot clear old partial files: {error}");
+    }
     let listener = Listener::bind(options.port, &local.identity, Purpose::Transfer)
         .await
         .map_err(|e| format!("cannot listen on port {}: {e}", options.port))?;
@@ -191,13 +196,17 @@ async fn handle(
         }
     }
 
-    let mine = match paired {
-        Some(_) => local_addresses(port),
-        None => Vec::new(),
+    // Only paired devices are told our addresses, and only their interrupted
+    // transfers are kept.
+    let (mine, resume_for) = match paired {
+        Some(_) => (local_addresses(port), Some(peer)),
+        None => (Vec::new(), None),
     };
     let mut meter = Meter::new();
     let paths = incoming
-        .accept(&options.dir, mine, |progress| meter.update(progress))
+        .accept(&options.dir, mine, resume_for, |progress| {
+            meter.update(progress)
+        })
         .await?;
     eprintln!("Received {}", meter.finish(bytes));
     for path in paths {
