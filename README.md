@@ -94,7 +94,7 @@ cannot ask otherwise. To float it, add a rule for its title:
 
 ```lua
 -- Hyprland, Lua configuration
-hl.window_rule({ match = { title = "^Send with Allay$" }, float = true, center = true })
+hl.window_rule({ name = "allay", match = { title = "^Send with Allay$" }, float = true, center = true })
 ```
 
 ```
