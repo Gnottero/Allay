@@ -86,8 +86,18 @@ fn describe(offer: &Offer) -> String {
         count(offer.files, "file"),
         count(offer.dirs, "folder"),
         size(offer.bytes),
-        offer.names.join(", ")
+        listed(&offer.names)
     )
+}
+
+/// The first few names, and how many are left.
+fn listed(names: &[String]) -> String {
+    const SHOWN: usize = 5;
+    let shown = names[..names.len().min(SHOWN)].join(", ");
+    match names.len().saturating_sub(SHOWN) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
 }
 
 /// Asks on the terminal. Anything but yes, including end of input, means no.
