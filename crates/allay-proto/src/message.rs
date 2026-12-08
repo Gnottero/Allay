@@ -7,6 +7,9 @@ use std::fmt;
 
 use minicbor::{Decode, Encode};
 
+/// Longest text that can be sent as a message, in bytes.
+pub const MAX_TEXT_LEN: usize = 32 * 1024;
+
 /// What a sender wants to transfer, shown to the receiver before accepting.
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
 pub struct Offer {
@@ -113,6 +116,17 @@ pub enum Message {
         #[n(0)]
         reason: String,
     },
+    /// Sender: instead of an offer, a snippet of text. The receiver answers
+    /// `Complete` or `Decline`.
+    #[n(9)]
+    Text {
+        /// Human readable name of the sending device.
+        #[n(0)]
+        sender: String,
+        /// At most [`MAX_TEXT_LEN`] bytes.
+        #[n(1)]
+        text: String,
+    },
 }
 
 /// A control payload that is not a valid [`Message`].
@@ -175,6 +189,10 @@ mod tests {
             Message::Failed {
                 reason: "disk full".into(),
             },
+            Message::Text {
+                sender: "pc".into(),
+                text: "hi".into(),
+            },
         ]
     }
 
@@ -196,7 +214,7 @@ mod tests {
         assert_eq!(encoded, GOLDEN);
     }
 
-    const GOLDEN: [&str; 9] = [
+    const GOLDEN: [&str; 10] = [
         "82008185627063010003816161",
         "820180",
         "820281626e6f",
@@ -206,6 +224,7 @@ mod tests {
         "820680",
         "820780",
         "820881696469736b2066756c6c",
+        "820982627063626869",
     ];
 
     #[test]

@@ -337,3 +337,22 @@ fn an_idle_connection_holds_nobody_up() {
     // The set-up timeout is 10 seconds.
     assert!(started.elapsed().as_secs() < 5);
 }
+
+#[test]
+fn sends_text_between_paired_devices() {
+    let (receiver, sender) = paired();
+    let dest = TempDir::new().unwrap();
+    let mut process = Process::receive(&receiver, dest.path(), &[]);
+
+    let out = sender.run(&["send", &process.address, "--text", "https://example.org"]);
+    assert!(out.status.success(), "{out:?}");
+    process.line("https://example.org");
+    assert!(process.succeeded());
+    assert_eq!(entries(dest.path()), 0);
+}
+
+#[test]
+fn takes_text_or_files_not_both() {
+    let out = Device::new().run(&["send", "host", "file", "--text", "x"]);
+    assert_eq!(out.status.code(), Some(2));
+}
