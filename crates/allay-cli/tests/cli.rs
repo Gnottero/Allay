@@ -715,7 +715,7 @@ fn the_tray_icon_appears_when_a_panel_starts_and_switches_visibility() {
     let _service = daemon_with_tray(&desktop, &device, dest.path());
     // Long enough for the service to have found no panel.
     std::thread::sleep(std::time::Duration::from_millis(500));
-    let panel = Panel::start(&desktop.address);
+    let panel = Panel::start(&desktop.address).icon();
     assert_eq!(panel.status(), "Active");
 
     let menu = panel.menu();
@@ -745,8 +745,9 @@ fn guests_can_be_answered_from_the_tray() {
     let file = source.path().join("my_file.txt");
     fs::write(&file, "hello").unwrap();
     let dest = TempDir::new().unwrap();
-    let service = daemon_with_tray(&desktop, &receiver, dest.path());
     let panel = Panel::start(&desktop.address);
+    let service = daemon_with_tray(&desktop, &receiver, dest.path());
+    let panel = panel.icon();
     assert!(receiver.run(&["visible"]).status.success());
     let print = fingerprint(&receiver);
     let pin = ["--fingerprint", print.as_str()];
@@ -797,8 +798,9 @@ fn received_text_is_copied_only_when_asked() {
     let tools = Tools::new();
     let (receiver, sender) = paired();
     let dest = TempDir::new().unwrap();
-    let service = daemon_with_tools(&desktop, &tools, &receiver, dest.path());
     let panel = Panel::start(&desktop.address);
+    let service = daemon_with_tools(&desktop, &tools, &receiver, dest.path());
+    let panel = panel.icon();
 
     // It looks like an option, and carries an escape sequence.
     send_text(&sender, &service, "-n\n\x1b[2J<b>hi</b>");
@@ -829,8 +831,9 @@ fn only_web_links_can_be_opened() {
     let tools = Tools::new();
     let (receiver, sender) = paired();
     let dest = TempDir::new().unwrap();
-    let service = daemon_with_tools(&desktop, &tools, &receiver, dest.path());
     let panel = Panel::start(&desktop.address);
+    let service = daemon_with_tools(&desktop, &tools, &receiver, dest.path());
+    let panel = panel.icon();
 
     for text in [
         "file:///etc/passwd",

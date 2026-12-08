@@ -69,9 +69,30 @@ pub struct Panel {
     item: String,
 }
 
+/// A running panel that has not been handed an icon yet.
+pub struct Waiting {
+    connection: Connection,
+    items: mpsc::Receiver<String>,
+}
+
+impl Waiting {
+    pub fn icon(self) -> Panel {
+        let item = self
+            .items
+            .recv_timeout(Duration::from_secs(20))
+            .expect("no icon registered");
+        Panel {
+            connection: self.connection,
+            item,
+        }
+    }
+}
+
 impl Panel {
-    /// Starts the panel and waits for an icon.
-    pub fn start(bus: &str) -> Self {
+    /// Starts the panel. Do this before the service, unless a late panel is what
+    /// is tested: the tray library misses one that appears just as it first
+    /// looks.
+    pub fn start(bus: &str) -> Waiting {
         let (registered, items) = mpsc::channel();
         let connection = Builder::address(bus)
             .unwrap()
@@ -81,10 +102,7 @@ impl Panel {
             .unwrap()
             .build()
             .unwrap();
-        let item = items
-            .recv_timeout(Duration::from_secs(20))
-            .expect("no icon registered");
-        Self { connection, item }
+        Waiting { connection, items }
     }
 
     pub fn status(&self) -> String {
