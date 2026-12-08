@@ -80,6 +80,8 @@ Current limits:
 
 - `allay receive` uses the same port as the service, so not both at once.
 - Starting the service with your session comes later.
+- The limit on connections from one address does not stop a device that uses many
+  IPv6 addresses.
 - A firewall on the receiver must allow TCP port 47657, and UDP 5353 for
   automatic discovery.
 - Only transfers between paired devices can be resumed. Until then, or for 7
