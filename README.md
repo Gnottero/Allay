@@ -65,7 +65,12 @@ no buttons: there, open the notification's menu of actions (in dunst, middle
 click by default, or whatever you bound to `context`). Clicking or dismissing a
 notification never accepts anything by itself.
 
-Text sent to it is shown in a notification and written to its output.
+Text sent to it is shown in a notification and written to its output. The
+notification has Copy, and Open when the text is a web link and nothing else; the
+tray menu keeps the last five texts with the same two choices. Your clipboard
+changes only when you choose Copy. Copying needs `wl-copy` (from `wl-clipboard`,
+for Wayland) and opening needs `xdg-open`.
+
 `allay pair` works while it runs.
 
 The service also puts an icon in the system tray, if your panel has one. Its menu

@@ -80,9 +80,51 @@ pub fn displayable(text: &str) -> String {
         .collect()
 }
 
+/// The web link that `text` consists of, if it is one and nothing else. Only
+/// such text may be opened: other schemes can reach local files and programs.
+pub fn web_link(text: &str) -> Option<&str> {
+    const MAX_LEN: usize = 2048;
+    let link = text.trim();
+    let host = ["http://", "https://"].iter().find_map(|scheme| {
+        let start = link.get(..scheme.len())?;
+        start
+            .eq_ignore_ascii_case(scheme)
+            .then(|| &link[scheme.len()..])
+    })?;
+    let plain =
+        !link.chars().any(|c| c.is_whitespace() || c.is_control()) && displayable(link) == link;
+    (plain && link.len() <= MAX_LEN && !host.is_empty() && !host.starts_with('/')).then_some(link)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::displayable;
+    use super::{displayable, web_link};
+
+    #[test]
+    fn only_a_lone_web_link_can_be_opened() {
+        assert_eq!(
+            web_link(" https://a.org/x?y=1\n"),
+            Some("https://a.org/x?y=1")
+        );
+        assert_eq!(web_link("HTTP://a.org"), Some("HTTP://a.org"));
+        for other in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "ftp://a.org",
+            "www.a.org",
+            "-https://a.org",
+            "https://",
+            "https:///etc",
+            "https://a.org and more",
+            "see https://a.org",
+            "https://a.org\u{202e}gpj",
+            "https://a.org\x1b",
+            "httpé://a.org",
+        ] {
+            assert_eq!(web_link(other), None, "{other:?}");
+        }
+        assert_eq!(web_link(&format!("https://{}", "a".repeat(3000))), None);
+    }
 
     #[test]
     fn keeps_text_and_drops_tricks() {

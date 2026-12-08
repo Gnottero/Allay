@@ -1,7 +1,27 @@
 //! Linux desktop integration.
 
+mod actions;
 mod notifications;
 mod tray;
 
-pub use notifications::{Answer, Notifications};
-pub use tray::{Choice, Pending, Snapshot, Tray};
+pub use actions::{copy, open};
+pub use notifications::Notifications;
+pub use tray::{Pending, ReceivedText, Snapshot, Tray};
+
+/// Something the user chose, in a notification or in the tray menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    /// Accept or Reject on the request with this number.
+    Answer {
+        /// The number the request was shown with.
+        request: u32,
+        /// Whether it was Accept.
+        accept: bool,
+    },
+    /// The visibility switch.
+    Visible(bool),
+    /// Copy the received text with this number.
+    Copy(u32),
+    /// Open the link which that text is.
+    Open(u32),
+}

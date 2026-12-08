@@ -21,3 +21,5 @@ project follows [Semantic Versioning](https://semver.org).
   devices, and news of what arrived or failed.
 - A tray icon for the service: its state, waiting requests with Reject and
   Accept, and a switch to be visible for 10 minutes.
+- Received text can be copied, and opened if it is a web link, from its
+  notification or the tray.
