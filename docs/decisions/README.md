@@ -10,3 +10,4 @@ the old one.
 - [0004: The project is called Allay](0004-name.md)
 - [0005: aws-lc-rs as the TLS crypto backend](0005-aws-lc-rs.md)
 - [0006: Pairing by comparing a code](0006-pairing.md)
+- [0007: zbus and ksni for the Linux desktop](0007-dbus.md)
