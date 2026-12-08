@@ -1,5 +1,5 @@
-//! Stand-ins for `wl-copy`, `xdg-open` and `rofi`, which write down what they
-//! are given.
+//! Stand-ins for `wl-copy`, `xdg-open`, `rofi` and `zenity`, which write down
+//! what they are given.
 
 use std::ffi::OsString;
 use std::fs::{self, Permissions};
@@ -21,8 +21,19 @@ impl Tools {
         );
         let open = format!("#!/bin/sh\necho \"$@\" >> '{at}/opened'\n");
         // Chooses what `choose` said, or else is closed as with Escape.
-        let rofi = format!("#!/bin/sh\ncat > '{at}/offered'\ncat '{at}/choice' 2>/dev/null\n");
-        for (name, script) in [("wl-copy", copy), ("xdg-open", open), ("rofi", rofi)] {
+        let launcher = |name| {
+            format!(
+                "#!/bin/sh\necho {name} > '{at}/launcher'\ncat > '{at}/offered'\n\
+                 cat '{at}/choice' 2>/dev/null\n"
+            )
+        };
+        let scripts = [
+            ("wl-copy", copy),
+            ("xdg-open", open),
+            ("rofi", launcher("rofi")),
+            ("zenity", launcher("zenity")),
+        ];
+        for (name, script) in scripts {
             let path = dir.path().join(name);
             fs::write(&path, script).unwrap();
             fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();

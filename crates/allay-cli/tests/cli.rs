@@ -899,6 +899,7 @@ fn picking(desktop: &Desktop, tools: &Tools, sender: &Device) -> Command {
         .env_remove("ALLAY_NOTIFICATIONS")
         .env("DBUS_SESSION_BUS_ADDRESS", &desktop.address)
         .env("PATH", tools.path())
+        .env_remove("XDG_CURRENT_DESKTOP")
         .args(["send", "--pick"]);
     command
 }
@@ -968,6 +969,24 @@ fn closing_the_launcher_sends_nothing() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("Nothing sent"));
     // Neither was announced.
     assert!(desktop.is_quiet());
+}
+
+#[test]
+fn gnome_is_asked_with_a_dialog() {
+    let desktop = Desktop::start();
+    let tools = Tools::new();
+    let (_receiver, sender) = paired();
+    let (_source, folder) = sample();
+
+    for (environment, launcher) in [("Hyprland", "rofi\n"), ("ubuntu:GNOME", "zenity\n")] {
+        let out = picking(&desktop, &tools, &sender)
+            .env("XDG_CURRENT_DESKTOP", environment)
+            .arg(&folder)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(tools.take("launcher"), launcher);
+    }
 }
 
 #[test]
