@@ -48,6 +48,9 @@ pub enum PairMessage {
         /// Key that lets the peer recognise this device on a network.
         #[cbor(n(1), with = "minicbor::bytes")]
         discovery_key: [u8; 32],
+        /// Where the device can be reached.
+        #[n(2)]
+        addresses: Option<Vec<String>>,
     },
 }
 
@@ -79,6 +82,7 @@ mod tests {
             PairMessage::Details {
                 name: "pc".into(),
                 discovery_key: [4; 32],
+                addresses: None,
             },
         ];
         let golden = [

@@ -45,9 +45,10 @@ fn transfer(sources: &[PathBuf], dest: &Path) -> Vec<PathBuf> {
         let (near, far) = duplex(64 * 1024);
         let receiver = async {
             let incoming = receive_offer(far).await?;
-            incoming.accept(dest, |_| {}).await
+            incoming.accept(dest, Vec::new(), |_| {}).await
         };
-        let (sent, received) = tokio::join!(send(near, "test", &manifest, |_| {}), receiver);
+        let (sent, received) =
+            tokio::join!(send(near, "test", &manifest, Vec::new(), |_| {}), receiver);
         sent.unwrap();
         received.unwrap()
     })
@@ -157,7 +158,7 @@ fn decline_reaches_the_sender() {
             assert_eq!(incoming.offer().names, ["f"]);
             incoming.decline("not now").await.unwrap();
         };
-        tokio::join!(send(near, "test", &manifest, |_| {}), receiver).0
+        tokio::join!(send(near, "test", &manifest, Vec::new(), |_| {}), receiver).0
     });
     assert!(matches!(sent, Err(Error::Declined(reason)) if reason == "not now"));
 }
@@ -184,6 +185,7 @@ fn offer(files: u64, bytes: u64) -> Message {
         dirs: 0,
         bytes,
         names: vec!["a".into(), "big".into()],
+        addresses: None,
     })
 }
 
@@ -220,7 +222,7 @@ fn attack(offered: Message, items: Vec<Result<Message, &'static [u8]>>) -> Error
         near.shutdown().await.unwrap();
         let received = async {
             let incoming = receive_offer(far).await?;
-            incoming.accept(&dest, |_| {}).await
+            incoming.accept(&dest, Vec::new(), |_| {}).await
         };
         let mut sink = Vec::new();
         let (received, _) = tokio::join!(received, near.read_to_end(&mut sink));
@@ -265,7 +267,7 @@ fn explains_when_the_offer_is_too_large() {
 
     let sent = run(async {
         let (near, _far) = duplex(1024);
-        send(near, "test", &manifest, |_| {}).await
+        send(near, "test", &manifest, Vec::new(), |_| {}).await
     });
     assert!(matches!(sent, Err(Error::Source(_))));
 }
@@ -311,4 +313,30 @@ fn rejects_an_offer_that_cannot_fit() {
 fn interrupted_transfer_leaves_nothing() {
     let error = attack(offer(1, 10), vec![Ok(file("a", 10)), Err(b"half")]);
     assert!(matches!(error, Error::Io(_)));
+}
+
+#[test]
+fn paired_devices_tell_each_other_their_addresses() {
+    let source = TempDir::new().unwrap();
+    fs::write(source.path().join("f"), "x").unwrap();
+    let manifest = scan(&[source.path().join("f")]).unwrap();
+    let dest = TempDir::new().unwrap();
+    let claimed = vec!["10.0.0.1:1".to_owned(), "evil.example:1".to_owned()];
+
+    let (sender_learnt, receiver_learnt) = run(async {
+        let (near, far) = duplex(1 << 16);
+        let receiver = async {
+            let incoming = receive_offer(far).await.unwrap();
+            let learnt = incoming.offer().addresses.clone();
+            let mine = vec!["10.0.0.2:2".to_owned()];
+            incoming.accept(dest.path(), mine, |_| {}).await.unwrap();
+            learnt
+        };
+        let sent = send(near, "test", &manifest, claimed, |_| {});
+        let (sent, learnt) = tokio::join!(sent, receiver);
+        (sent.unwrap(), learnt)
+    });
+    assert_eq!(sender_learnt, ["10.0.0.2:2"]);
+    // Only literal addresses are kept.
+    assert_eq!(receiver_learnt.unwrap(), ["10.0.0.1:1"]);
 }

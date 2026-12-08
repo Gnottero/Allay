@@ -35,8 +35,8 @@ number and an array of its fields.
 
 | # | Message | From | Fields |
 |---|---|---|---|
-| 0 | Offer | sender | sender name, file count, folder count, total bytes, all top-level names |
-| 1 | Accept | receiver | |
+| 0 | Offer | sender | sender name, file count, folder count, total bytes, all top-level names, sender addresses (optional) |
+| 1 | Accept | receiver | receiver addresses (optional) |
 | 2 | Decline | receiver | reason |
 | 3 | Dir | sender | path |
 | 4 | File | sender | path, size, modification time (optional) |
@@ -85,7 +85,7 @@ device that connected, B the one that accepted.
 | 1 | Nonce | B | Nb |
 | 2 | Reveal | A | Na |
 | 3 | Confirm | both | whether the person saw matching codes |
-| 4 | Details | both | device name, a discovery key made for this pairing |
+| 4 | Details | both | device name, a discovery key made for this pairing, addresses (optional) |
 
 B aborts if Na does not match the commitment. Both then show the code and send
 `Confirm`. `Details` is sent only by a side that has received a positive
@@ -99,3 +99,28 @@ All hashes are BLAKE3 in key derivation mode:
 
 E is 32 bytes of TLS exporter output with label `EXPORTER-allay-pairing` and no
 context. Na and Nb are 32 random bytes.
+
+## Addresses
+
+Paired devices tell each other where they can be reached, as literal
+`ip:port` strings, in `Details`, `Offer` and `Accept`. They are never sent to
+unpaired devices, and receivers of them keep at most 8 well formed ones. A
+sender tries every address it knows at once and accepts only the expected
+fingerprint, so a wrong or hostile address cannot redirect a transfer.
+
+## Discovery
+
+A receiving device registers the mDNS service `_allay._tcp.local.` under a
+random instance name, with these TXT entries:
+
+| Key | Value |
+|---|---|
+| `n` | random nonce, 32 hex digits, new on every start |
+| `t0` to `t3` | tags, 16 hex digits each, concatenated, 15 per entry |
+| `name`, `fp` | device name and fingerprint, only while visible |
+
+There is one tag per paired device: the first 16 hex digits of keyed BLAKE3,
+with the discovery key made for that pairing as key and the ASCII nonce as
+input. A listener holding the key recognises the device; others see random
+values, though the number of tags reveals roughly how many devices it is paired
+with. Nothing announced is authenticated.

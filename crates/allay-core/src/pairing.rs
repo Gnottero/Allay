@@ -14,7 +14,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadHalf, WriteHalf};
 use crate::random::random;
 use crate::send::printable;
 use crate::wire::{Reader, Writer};
-use crate::{ANSWER_TIMEOUT, Error};
+use crate::{ANSWER_TIMEOUT, Error, socket_addresses, told};
 
 /// How long the automatic part of the exchange may take per message.
 const STEP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -39,6 +39,8 @@ pub struct PeerDetails {
     pub their_key: [u8; 32],
     /// Key we made for this pairing and gave to it.
     pub our_key: [u8; 32],
+    /// Where it says it can be reached.
+    pub addresses: Vec<String>,
 }
 
 /// An exchange waiting for the person to compare codes.
@@ -149,7 +151,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Pairing<S> {
 
     /// Reports whether the codes matched and, if both sides say so, exchanges
     /// what each should remember.
-    pub async fn finish(mut self, accepted: bool, name: &str) -> Result<PeerDetails, Error> {
+    pub async fn finish(
+        mut self,
+        accepted: bool,
+        name: &str,
+        addresses: Vec<String>,
+    ) -> Result<PeerDetails, Error> {
         let refused = || Error::Declined("the codes were not confirmed on both devices".into());
         send(&mut self.writer, PairMessage::Confirm { accepted }).await?;
         if !accepted {
@@ -169,11 +176,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Pairing<S> {
         let details = PairMessage::Details {
             name: name.to_owned(),
             discovery_key: our_key,
+            addresses: told(addresses),
         };
         send(&mut self.writer, details).await?;
         let PairMessage::Details {
             name,
             discovery_key: their_key,
+            addresses,
         } = receive(&mut self.reader, STEP_TIMEOUT).await?
         else {
             return Err(unexpected());
@@ -183,6 +192,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Pairing<S> {
             name: printable(&name),
             their_key,
             our_key,
+            addresses: socket_addresses(addresses),
         })
     }
 }

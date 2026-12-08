@@ -3,6 +3,7 @@
 //! The transport is chosen by the caller, so this crate runs the same over TLS,
 //! over an in-memory pipe in tests, or over whatever comes later.
 
+mod beacon;
 mod error;
 mod pairing;
 mod random;
@@ -13,6 +14,7 @@ mod store;
 mod wire;
 
 pub use allay_proto::Offer;
+pub use beacon::{beacon, recognise};
 pub use error::Error;
 pub use pairing::{Pairing, PeerDetails, Session, pair_as_initiator, pair_as_responder};
 pub use receive::{Incoming, receive_offer};
@@ -27,6 +29,21 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long the sender waits for a person to answer an offer, or for the
 /// receiver to finish storing.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// Keeps what a peer says about its addresses to a few well formed ones.
+fn socket_addresses(claimed: Option<Vec<String>>) -> Vec<String> {
+    claimed
+        .into_iter()
+        .flatten()
+        .filter(|address| address.parse::<std::net::SocketAddr>().is_ok())
+        .take(8)
+        .collect()
+}
+
+/// `None` when there is nothing to tell, which leaves the field out.
+fn told(addresses: Vec<String>) -> Option<Vec<String>> {
+    Some(addresses).filter(|addresses| !addresses.is_empty())
+}
 
 /// How far a transfer has got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -16,6 +16,8 @@ use rustls::{
     SignatureScheme,
 };
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
+use tokio::task::JoinSet;
 use tokio::time::timeout;
 use tokio_rustls::{TlsAcceptor, TlsConnector, client, server};
 
@@ -257,6 +259,45 @@ pub async fn connect(
     })
 }
 
+/// Tries every address as it arrives on `candidates`, all at once, and returns
+/// the first that proves to hold the `expected` key, with its address.
+///
+/// Fails once the channel is closed and every attempt has.
+pub async fn connect_first(
+    mut candidates: mpsc::Receiver<String>,
+    identity: Arc<Identity>,
+    expected: Fingerprint,
+) -> io::Result<(Connection<client::TlsStream<TcpStream>>, String)> {
+    let mut attempts = JoinSet::new();
+    let mut tried = std::collections::HashSet::new();
+    let mut open = true;
+    let mut last = io::Error::new(io::ErrorKind::NotFound, "no address is known");
+
+    loop {
+        tokio::select! {
+            candidate = candidates.recv(), if open => match candidate {
+                Some(address) if tried.insert(address.clone()) => {
+                    let identity = identity.clone();
+                    attempts.spawn(async move {
+                        let expected = Some(expected);
+                        connect(&address, &identity, Purpose::Transfer, expected)
+                            .await
+                            .map(|connection| (connection, address))
+                    });
+                }
+                Some(_) => {}
+                None => open = false,
+            },
+            Some(attempt) = attempts.join_next() => match attempt {
+                Ok(Ok(connected)) => return Ok(connected),
+                Ok(Err(error)) => last = error,
+                Err(error) => last = io::Error::other(error),
+            },
+            else => return Err(last),
+        }
+    }
+}
+
 /// Adds the default port to an address that has none.
 fn with_port(address: &str) -> String {
     if address.parse::<SocketAddr>().is_ok() {
@@ -466,6 +507,40 @@ mod tests {
         let other = identity().fingerprint();
         let error = refused(Purpose::Transfer, Purpose::Transfer, Some(other));
         assert!(error.contains("fingerprint"), "{error}");
+    }
+
+    #[test]
+    fn finds_the_right_key_among_addresses() {
+        run(async {
+            let (wanted, other, client) = (identity(), identity(), Arc::new(identity()));
+            let right = Listener::bind(0, &wanted, Purpose::Transfer).await.unwrap();
+            let wrong = Listener::bind(0, &other, Purpose::Transfer).await.unwrap();
+            let address = |l: &Listener| format!("127.0.0.1:{}", l.port().unwrap());
+            let serve = |listener: Listener| async move {
+                loop {
+                    let _ = listener.accept().await.unwrap().handshake().await;
+                }
+            };
+            let (sender, candidates) = mpsc::channel(8);
+            for candidate in [address(&wrong), "127.0.0.1:1".to_owned(), address(&right)] {
+                sender.send(candidate).await.unwrap();
+            }
+            drop(sender);
+            let expected = address(&right);
+
+            tokio::select! {
+                found = connect_first(candidates, client, wanted.fingerprint()) => {
+                    assert_eq!(found.unwrap().1, expected);
+                }
+                _ = serve(right) => unreachable!(),
+                _ = serve(wrong) => unreachable!(),
+            }
+
+            let (sender, candidates) = mpsc::channel(1);
+            drop(sender);
+            let nothing = connect_first(candidates, Arc::new(identity()), wanted.fingerprint());
+            assert!(nothing.await.is_err());
+        });
     }
 
     #[test]

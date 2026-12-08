@@ -10,17 +10,20 @@ use tokio::time::timeout;
 
 use crate::source::{Item, Kind};
 use crate::wire::{Reader, Writer};
-use crate::{ANSWER_TIMEOUT, Error, Manifest, Progress};
+use crate::{ANSWER_TIMEOUT, Error, Manifest, Progress, socket_addresses, told};
 
 /// Offers `manifest` over `stream` and, if accepted, sends it.
 ///
-/// Returns once the receiver confirms that everything is stored.
+/// `addresses` are where this device can be reached, to tell a paired receiver;
+/// leave empty for any other. Returns, once the receiver confirms that
+/// everything is stored, the addresses it reported.
 pub async fn send<S>(
     stream: S,
     sender: &str,
     manifest: &Manifest,
+    addresses: Vec<String>,
     progress: impl FnMut(Progress),
-) -> Result<(), Error>
+) -> Result<Vec<String>, Error>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -34,6 +37,7 @@ where
         dirs: manifest.dirs,
         bytes: manifest.bytes,
         names: manifest.names.clone(),
+        addresses: told(addresses),
     });
     if offer.encode().len() > MAX_CONTROL_LEN {
         return Err(Error::Source(
@@ -43,11 +47,11 @@ where
     writer.message(&offer).await?;
     writer.flush().await?;
 
-    match reader.message(ANSWER_TIMEOUT).await? {
-        Message::Accept => {}
+    let peer = match reader.message(ANSWER_TIMEOUT).await? {
+        Message::Accept { addresses } => socket_addresses(addresses),
         Message::Decline { reason } => return Err(Error::Declined(printable(&reason))),
         _ => return Err(Error::Protocol("expected an answer to the offer".into())),
-    }
+    };
 
     // The receiver speaks only when it is finished or has given up, so listen
     // while sending. Its patience is bounded by our own write timeouts.
@@ -67,7 +71,7 @@ where
     match result? {
         Message::Complete => {
             let _ = writer.close().await;
-            Ok(())
+            Ok(peer)
         }
         Message::Failed { reason } => Err(Error::Remote(printable(&reason))),
         _ => Err(Error::Protocol("unexpected reply".into())),

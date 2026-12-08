@@ -26,18 +26,28 @@ pub struct Device {
     /// Made by the other device for this pairing: lets us recognise it.
     #[cbor(n(2), with = "minicbor::bytes")]
     pub their_key: [u8; 32],
-    /// Where it was last reached, if known.
-    #[n(3)]
-    pub address: Option<String>,
+    // Number 3 was used by a single address and must not be reused.
     /// Made by us for this pairing: lets the other device recognise us.
     #[cbor(n(4), with = "minicbor::bytes")]
     pub our_key: [u8; 32],
+    /// Addresses the device reported, newest first.
+    #[n(5)]
+    pub addresses: Option<Vec<String>>,
+    /// Addresses the user added.
+    #[n(6)]
+    pub manual: Option<Vec<String>>,
 }
 
 impl Device {
     /// Hash of the device's public key.
     pub fn fingerprint(&self) -> Fingerprint {
         Fingerprint(self.key_hash)
+    }
+
+    /// Every address worth trying, the user's first.
+    pub fn candidates(&self) -> Vec<String> {
+        let known = self.manual.iter().chain(&self.addresses);
+        known.flatten().cloned().collect()
     }
 }
 
@@ -96,6 +106,13 @@ impl Store {
     pub fn remember(&self, mut device: Device) -> io::Result<String> {
         let _lock = self.lock()?;
         let mut devices = self.devices()?;
+        // Addresses the user added survive pairing again.
+        let same = devices
+            .iter()
+            .find(|other| other.key_hash == device.key_hash);
+        device.manual = device
+            .manual
+            .or_else(|| same.and_then(|old| old.manual.clone()));
         devices.retain(|other| other.key_hash != device.key_hash);
 
         let wanted: String = printable(&device.name).trim().chars().take(64).collect();
@@ -115,6 +132,44 @@ impl Store {
         devices.push(device);
         self.save(&devices)?;
         Ok(name)
+    }
+
+    /// Records addresses a paired device reported, ahead of older ones.
+    pub fn learn_addresses(&self, fingerprint: Fingerprint, fresh: &[String]) -> io::Result<()> {
+        let _lock = self.lock()?;
+        let mut devices = self.devices()?;
+        let Some(device) = devices.iter_mut().find(|d| d.key_hash == fingerprint.0) else {
+            return Ok(());
+        };
+        let mut merged = fresh.to_vec();
+        for old in device.addresses.iter().flatten() {
+            if !merged.contains(old) {
+                merged.push(old.clone());
+            }
+        }
+        merged.truncate(12);
+        let merged = Some(merged).filter(|list| !list.is_empty());
+        if merged == device.addresses {
+            return Ok(());
+        }
+        device.addresses = merged;
+        self.save(&devices)
+    }
+
+    /// Adds an address the user knows, such as a VPN host name. Returns false if
+    /// there is no device by that name.
+    pub fn add_address(&self, name: &str, address: &str) -> io::Result<bool> {
+        let _lock = self.lock()?;
+        let mut devices = self.devices()?;
+        let Some(device) = devices.iter_mut().find(|d| d.name == name) else {
+            return Ok(false);
+        };
+        let manual = device.manual.get_or_insert_default();
+        if !manual.iter().any(|known| known == address) {
+            manual.push(address.to_owned());
+            self.save(&devices)?;
+        }
+        Ok(true)
     }
 
     /// Stops trusting a device. Returns false if there is none by that name.

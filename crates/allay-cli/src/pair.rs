@@ -1,5 +1,7 @@
+use std::net::SocketAddr;
+
 use allay_core::{Device, Pairing, Session, pair_as_initiator, pair_as_responder};
-use allay_net::{Listener, Purpose, connect};
+use allay_net::{DEFAULT_PORT, Listener, Purpose, connect, local_addresses};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::local::Local;
@@ -24,7 +26,7 @@ async fn initiate(local: &Local, address: &str) -> Result<(), Failure> {
         binding: connection.binding,
     };
     let pairing = pair_as_initiator(connection.stream, session).await?;
-    complete(local, pairing, connection.peer.0, Some(address.to_owned())).await
+    complete(local, pairing, connection.peer.0, Some(host(address))).await
 }
 
 async fn wait(local: &Local, port: u16) -> Result<(), Failure> {
@@ -63,18 +65,33 @@ async fn complete<S: AsyncRead + AsyncWrite + Unpin>(
     local: &Local,
     pairing: Pairing<S>,
     key_hash: [u8; 32],
-    address: Option<String>,
+    typed: Option<String>,
 ) -> Result<(), Failure> {
     println!("Code: {}", pairing.code());
     let accepted = confirm("Does the other device show the same code?").await?;
-    let peer = pairing.finish(accepted, &local.name).await?;
+    let mine = local_addresses(DEFAULT_PORT);
+    let peer = pairing.finish(accepted, &local.name, mine).await?;
+    // The host the user typed is worth keeping too.
+    let addresses: Vec<String> = peer.addresses.into_iter().chain(typed).collect();
     let name = local.store.remember(Device {
         name: peer.name,
         key_hash,
         their_key: peer.their_key,
-        address,
         our_key: peer.our_key,
+        addresses: Some(addresses),
+        manual: None,
     })?;
     println!("Paired with {name}");
     Ok(())
+}
+
+/// An address without its port, which was the one for pairing.
+fn host(address: &str) -> String {
+    if let Ok(socket) = address.parse::<SocketAddr>() {
+        return socket.ip().to_string();
+    }
+    match address.rsplit_once(':') {
+        Some((host, port)) if !host.contains(':') && port.parse::<u16>().is_ok() => host.to_owned(),
+        _ => address.to_owned(),
+    }
 }

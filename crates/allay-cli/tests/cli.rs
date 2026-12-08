@@ -18,6 +18,8 @@ impl Device {
     fn command(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_allay"));
         command.env("ALLAY_HOME", self.0.path());
+        // Tests must not announce themselves on the real network.
+        command.env("ALLAY_DISCOVERY", "off");
         command
     }
 
@@ -285,4 +287,53 @@ fn refuses_the_wrong_fingerprint() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("fingerprint"));
     assert_eq!(entries(dest.path()), 0);
+}
+
+/// Name under which `device` knows its only peer.
+fn peer_name(device: &Device) -> String {
+    device.list().split_whitespace().next().unwrap().to_owned()
+}
+
+#[test]
+fn sends_to_a_device_by_name() {
+    let (receiver, sender) = paired();
+    let (_source, folder) = sample();
+    let dest = TempDir::new().unwrap();
+    let mut process = Process::receive(&receiver, dest.path(), &[]);
+    let name = peer_name(&sender);
+    assert!(
+        sender
+            .run(&["address", &name, &process.address])
+            .status
+            .success()
+    );
+
+    let out = sender
+        .command()
+        .args(["send", &name])
+        .arg(&folder)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(process.succeeded());
+    // Each side has now learnt where the other can be reached.
+    assert!(sender.list().contains(&process.address));
+}
+
+#[test]
+fn an_idle_connection_holds_nobody_up() {
+    let (receiver, sender) = paired();
+    let (_source, folder) = sample();
+    let dest = TempDir::new().unwrap();
+    let mut process = Process::receive(&receiver, dest.path(), &[]);
+    let _idle: Vec<_> = (0..3)
+        .map(|_| std::net::TcpStream::connect(&process.address).unwrap())
+        .collect();
+
+    let started = std::time::Instant::now();
+    let out = sender.send(&process, &[], &folder);
+    assert!(out.status.success(), "{out:?}");
+    assert!(process.succeeded());
+    // The set-up timeout is 10 seconds.
+    assert!(started.elapsed().as_secs() < 5);
 }

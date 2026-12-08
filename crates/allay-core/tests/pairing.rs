@@ -36,7 +36,10 @@ fn pair(accept: [bool; 2]) -> ([String; 2], [Outcome; 2]) {
         );
         let (a, b) = (a.unwrap(), b.unwrap());
         let codes = [a.code(), b.code()];
-        let (a, b) = tokio::join!(a.finish(accept[0], "alice"), b.finish(accept[1], "bob"));
+        let (a, b) = tokio::join!(
+            a.finish(accept[0], "alice", vec!["10.0.0.1:1".into()]),
+            b.finish(accept[1], "bob", Vec::new())
+        );
         (codes, [a, b])
     })
 }
@@ -51,6 +54,10 @@ fn both_confirming_exchanges_details() {
     // Each holds what the other made, and the two directions differ.
     assert_eq!((a.their_key, b.their_key), (b.our_key, a.our_key));
     assert_ne!(a.our_key, b.our_key);
+    assert_eq!(
+        (a.addresses, b.addresses),
+        (vec![], vec!["10.0.0.1:1".to_owned()])
+    );
 }
 
 #[test]
@@ -90,8 +97,9 @@ fn device(name: &str, key: u8) -> Device {
         name: name.into(),
         key_hash: [key; 32],
         their_key: [key; 32],
-        address: None,
         our_key: [key + 100; 32],
+        addresses: None,
+        manual: None,
     }
 }
 
@@ -132,4 +140,29 @@ fn state_is_private_and_secrets_persist() {
     let mode = |path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(dir.clone()), 0o700);
     assert_eq!(mode(dir.join("key")), 0o600);
+}
+
+#[test]
+fn keeps_an_address_book() {
+    let home = TempDir::new().unwrap();
+    let store = Store::open(home.path()).unwrap();
+    store.remember(device("laptop", 1)).unwrap();
+    let print = Fingerprint([1; 32]);
+    let list =
+        |addresses: &[&str]| -> Vec<String> { addresses.iter().map(|&a| a.into()).collect() };
+
+    store
+        .learn_addresses(print, &list(&["a:1", "b:1"]))
+        .unwrap();
+    store
+        .learn_addresses(print, &list(&["c:1", "a:1"]))
+        .unwrap();
+    assert!(store.add_address("laptop", "laptop.vpn").unwrap());
+    assert!(!store.add_address("nobody", "x").unwrap());
+    let candidates = || store.device(print).unwrap().unwrap().candidates();
+    assert_eq!(candidates(), list(&["laptop.vpn", "c:1", "a:1", "b:1"]));
+
+    // Pairing again keeps what the user typed.
+    store.remember(device("laptop", 1)).unwrap();
+    assert_eq!(candidates(), list(&["laptop.vpn"]));
 }

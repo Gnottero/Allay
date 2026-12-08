@@ -10,3 +10,6 @@ project follows [Semantic Versioning](https://semver.org).
   receiver identified by its fingerprint.
 - `allay pair`, `allay devices` and `allay forget`: paired devices are accepted
   without questions, others only when the receiver is `--visible`.
+- Sending by device name: mDNS discovery that only paired devices can
+  recognise, and an address book that also works over a VPN.
+- `allay nearby` and `allay address`.

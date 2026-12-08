@@ -1,6 +1,7 @@
 //! This device: where it keeps its state, its key and its name.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use allay_core::Store;
 use allay_net::Identity;
@@ -9,7 +10,7 @@ use crate::Failure;
 
 pub struct Local {
     pub store: Store,
-    pub identity: Identity,
+    pub identity: Arc<Identity>,
     pub name: String,
 }
 
@@ -19,7 +20,7 @@ impl Local {
         let store = Store::open(&dir)
             .map_err(|e| format!("cannot use the folder {}: {e}", dir.display()))?;
         let key = store.secret("identity-key", Identity::generate_key)?;
-        let identity = Identity::from_key(key)?;
+        let identity = Arc::new(Identity::from_key(key)?);
         let name = rustix::system::uname()
             .nodename()
             .to_string_lossy()
