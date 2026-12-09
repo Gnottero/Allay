@@ -37,6 +37,7 @@ name = "allay-linux"
 version = "0.1.0"
 dependencies = [
  "allay-core",
+ "allay-service",
  "futures-lite",
  "ksni",
  "tokio",

@@ -10,9 +10,9 @@ use tokio_rustls::server::TlsStream;
 use crate::control::Client;
 use crate::history::{self, Peer};
 use crate::local::{self, Local};
-use crate::progress::Meter;
 use crate::prompt::confirm;
 use crate::{Failure, args, discover};
+use allay_service::Meter;
 use allay_service::{
     Arrival, KEEP_PARTIAL, VISIBLE_FOR, Waiting, advertise, announcement, describe, listed, listen,
     stored_names, stranger,
