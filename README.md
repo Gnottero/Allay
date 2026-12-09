@@ -9,8 +9,8 @@ Send files, folders and text between your Android phone and Linux computers,
 nearby or far away. Written in Rust to stay small and fast.
 
 > **Status: early development.** Linux computers can be paired and send files to
-> each other. There are no releases yet: the [install guide](docs/INSTALL.md)
-> builds from source.
+> each other. There are no ready-made binaries yet: the
+> [install guide](docs/INSTALL.md) builds from source.
 
 See the [project plan](docs/PLAN.md) for the design and roadmap, and
 [CONTRIBUTING.md](CONTRIBUTING.md) to take part.

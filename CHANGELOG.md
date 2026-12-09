@@ -5,6 +5,10 @@ project follows [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-09
+
+The first version: Linux to Linux.
+
 ### Added
 - `allay send` and `allay receive`: transfer files and folders over TLS 1.3 to a
   receiver identified by its fingerprint.
@@ -33,3 +37,6 @@ project follows [Semantic Versioning](https://semver.org).
   tools, the firewall, discovery and whether paired devices answer.
 - Sending to several devices at once, with `allay send --to A --to B` or by
   choosing several in rofi or zenity.
+
+[Unreleased]: https://github.com/Gnottero/Allay/compare/v0.1...HEAD
+[0.1.0]: https://github.com/Gnottero/Allay/releases/tag/v0.1

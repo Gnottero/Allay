@@ -1,6 +1,6 @@
 # Installing Allay on Linux
 
-There are no releases yet, so Allay is built from source.
+There are no ready-made binaries yet, so Allay is built from source.
 
 ## 1. What you need
 
