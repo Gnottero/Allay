@@ -25,6 +25,13 @@ cargo test --workspace --locked
 
 The tests start a private D-Bus bus, so they need `dbus-daemon` installed.
 
+## Android
+
+The app is in `android/`. `scripts/build-android.sh` builds the Rust core for the
+phone, generates the Kotlin that calls it and builds the APK. It needs
+`cargo-ndk`, JDK 21, `ANDROID_HOME` and `ANDROID_NDK_HOME` (NDK r30).
+`scripts/check-apk-size.sh` then checks the 10 MB budget.
+
 ## Fuzzing
 
 The decoders, the path check and the handling of received text are fuzzed. This

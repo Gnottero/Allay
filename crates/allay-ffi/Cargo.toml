@@ -19,6 +19,15 @@ all = { level = "warn", priority = -1 }
 [lib]
 crate-type = ["cdylib", "lib"]
 
+# Turns the built library into Kotlin: scripts/build-android.sh. Off by default,
+# so that the library itself does not carry the generator.
+[features]
+bindgen = ["uniffi/cli"]
+
+[[bin]]
+name = "uniffi-bindgen"
+required-features = ["bindgen"]
+
 [dependencies]
 allay-service = { path = "../allay-service" }
 # MPL-2.0, see docs/decisions/0011-uniffi.md.

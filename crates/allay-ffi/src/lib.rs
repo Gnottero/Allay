@@ -12,15 +12,15 @@ uniffi::setup_scaffolding!();
 pub enum AllayError {
     /// The state could not be opened or the key could not be made.
     Failed {
-        /// Why.
-        message: String,
+        /// Why. Not called `message`: that clashes with Kotlin's `Throwable`.
+        reason: String,
     },
 }
 
 impl std::fmt::Display for AllayError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Self::Failed { message } = self;
-        f.write_str(message)
+        let Self::Failed { reason } = self;
+        f.write_str(reason)
     }
 }
 
@@ -38,7 +38,7 @@ pub fn core_version() -> String {
 #[uniffi::export]
 pub fn device_fingerprint(dir: String, name: String) -> Result<String, AllayError> {
     let local = Local::open(Path::new(&dir), name).map_err(|error| AllayError::Failed {
-        message: error.to_string(),
+        reason: error.to_string(),
     })?;
     Ok(local.identity.fingerprint().to_string())
 }
