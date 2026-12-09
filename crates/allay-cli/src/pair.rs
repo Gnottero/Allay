@@ -1,8 +1,6 @@
 use std::net::SocketAddr;
 
-use allay_core::{
-    Device, Error, Pairing, PeerDetails, Session, pair_as_initiator, pair_as_responder,
-};
+use allay_core::{Error, Pairing, Session, pair_as_initiator, pair_as_responder};
 use allay_net::{DEFAULT_PORT, Listener, Purpose, connect, local_addresses};
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -10,6 +8,7 @@ use crate::control::{self, Client, Reply, Request as Order};
 use crate::local::{self, Local};
 use crate::prompt::confirm;
 use crate::{Failure, args};
+use allay_service::remember;
 
 pub async fn run(options: args::Pair) -> Result<(), Failure> {
     let local = local::open()?;
@@ -118,25 +117,6 @@ async fn complete<S: AsyncRead + AsyncWrite + Unpin>(
     control::reload().await;
     println!("Paired with {name}");
     Ok(())
-}
-
-/// Stores a device that was just paired and returns its name here.
-pub fn remember(
-    local: &Local,
-    peer: PeerDetails,
-    key_hash: [u8; 32],
-    typed: Option<String>,
-) -> Result<String, Failure> {
-    // The host the user typed is worth keeping too.
-    let addresses: Vec<String> = peer.addresses.into_iter().chain(typed).collect();
-    Ok(local.store.remember(Device {
-        name: peer.name,
-        key_hash,
-        their_key: peer.their_key,
-        our_key: peer.our_key,
-        addresses: Some(addresses),
-        manual: None,
-    })?)
 }
 
 /// An address without its port, which was the one for pairing.

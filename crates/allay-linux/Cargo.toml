@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 allay-core = { path = "../allay-core" }
+allay-service = { path = "../allay-service" }
 # zbus already depends on it; used to read its signal stream.
 futures-lite = "2"
 ksni = { version = "0.3", default-features = false, features = ["tokio"] }

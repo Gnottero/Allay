@@ -9,7 +9,7 @@ mod doctor;
 mod history;
 mod local;
 mod pair;
-mod progress;
+
 mod progress_report;
 mod prompt;
 mod receive;

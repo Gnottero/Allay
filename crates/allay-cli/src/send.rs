@@ -20,9 +20,9 @@ use tokio_rustls::client::TlsStream;
 use crate::args::Content;
 use crate::history::{self, Peer};
 use crate::local::{self, Local, enabled};
-use crate::progress::Meter;
 use crate::{Failure, args, discover, progress_report};
 use allay_service as intake;
+use allay_service::Meter;
 use allay_service::{count, size};
 
 /// How long a send picked in a launcher may take before it is announced.

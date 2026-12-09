@@ -6,8 +6,7 @@ use std::sync::Arc;
 use allay_core::Store;
 use allay_net::Identity;
 
-/// Errors only ever reach the user as text.
-type Failure = Box<dyn std::error::Error>;
+use crate::Failure;
 
 /// The state of this device.
 pub struct Local {
