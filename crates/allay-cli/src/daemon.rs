@@ -28,7 +28,7 @@ use crate::control::{self, Reply, Request as Order, Status};
 use crate::history::{self, Peer};
 use crate::local::{self, Local, enabled};
 use crate::progress::Meter;
-use crate::{Failure, args, pair};
+use crate::{Failure, args, discover, pair};
 use allay_service::{self as intake, Arrival, KEEP_PARTIAL, VISIBLE_FOR, Waiting};
 use allay_service::{count, size};
 
@@ -170,7 +170,9 @@ pub async fn run(options: args::Daemon) -> Result<(), Failure> {
     println!("Receiving into {}", dir.display());
     println!("Listening on port {port}");
 
-    let advertisement = intake::advertise(&local, port, false);
+    let advertisement = discover::enabled()
+        .then(|| intake::advertise(&local, port, false))
+        .flatten();
     let (desktop, mut clicked) = if enabled("ALLAY_NOTIFICATIONS") {
         Notifications::start()
     } else {
