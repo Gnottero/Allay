@@ -85,7 +85,8 @@ for Wayland) and opening needs `xdg-open`.
 
 The service also puts an icon in the system tray, if your panel has one. Its menu
 shows what it is doing, switches visibility on and off, and has Reject and Accept
-for each waiting request.
+for each waiting request. While files are on their way, to or from this computer,
+the icon becomes a progress ring and the menu says how far each transfer is.
 
 Set `ALLAY_NOTIFICATIONS=off` or `ALLAY_TRAY=off` to run without either.
 

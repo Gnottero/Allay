@@ -14,7 +14,7 @@ use allay_core::{
     Content, Direction, IncomingText, Offer, Request, Session, displayable, pair_as_responder,
     remove_stale_partials, web_link,
 };
-use allay_linux::{Choice, Notifications, Pending, ReceivedText, Snapshot, Tray};
+use allay_linux::{Choice, Notifications, Pending, ReceivedText, Snapshot, Transfer, Tray};
 use allay_net::{Advertisement, Connection, Fingerprint, Listener, Purpose, local_addresses};
 use tokio::io::AsyncReadExt;
 use tokio::net::{TcpStream, UnixListener, UnixStream};
@@ -39,6 +39,8 @@ const MAX_ASKING: usize = 4;
 const ASK_FOR: Duration = Duration::from_secs(4 * 60);
 /// Received texts kept for copying, until the service stops.
 const MAX_TEXTS: usize = 5;
+/// The least time between two changes of the progress shown.
+const SHOW_EVERY: Duration = Duration::from_millis(250);
 /// How long pairing stays open.
 const PAIR_FOR: Duration = Duration::from_secs(5 * 60);
 
@@ -66,6 +68,46 @@ struct State {
     texts: VecDeque<(u32, String, String)>,
     /// Where pairing connections go, while someone waits for one.
     pairing: Option<mpsc::Sender<(SocketAddr, Connection<Stream>)>>,
+    next_transfer: u32,
+    /// Files on their way, in either direction.
+    transfers: BTreeMap<u32, Transfer>,
+    /// When the tray was last given new progress.
+    progressed: Option<Instant>,
+}
+
+/// A transfer shown in the tray until this is dropped.
+struct Tracked<'a> {
+    daemon: &'a Daemon,
+    id: u32,
+}
+
+impl Tracked<'_> {
+    fn update(&self, bytes: u64, total: u64) {
+        let due = {
+            let mut state = self.daemon.state.borrow_mut();
+            let recent = state.progressed.is_some_and(|at| at.elapsed() < SHOW_EVERY);
+            let Some(transfer) = state.transfers.get_mut(&self.id) else {
+                return;
+            };
+            let before = transfer.percent();
+            (transfer.bytes, transfer.total) = (bytes, total);
+            let due = !recent && transfer.percent() != before;
+            if due {
+                state.progressed = Some(Instant::now());
+            }
+            due
+        };
+        if due {
+            self.daemon.refresh_tray();
+        }
+    }
+}
+
+impl Drop for Tracked<'_> {
+    fn drop(&mut self) {
+        self.daemon.state.borrow_mut().transfers.remove(&self.id);
+        self.daemon.refresh_tray();
+    }
 }
 
 /// A request from an unpaired device, in words.
@@ -308,11 +350,39 @@ impl Daemon {
             })
             .collect();
         self.tray.show(Snapshot {
+            transfers: state.transfers.values().cloned().collect(),
             texts,
             folder: self.dir.display().to_string(),
             visible_until: state.visible_until.map(Instant::into_std),
             waiting,
         });
+    }
+
+    fn track(&self, incoming: bool, peer: String, total: u64) -> Tracked<'_> {
+        let id = {
+            let mut state = self.state.borrow_mut();
+            state.next_transfer += 1;
+            let id = state.next_transfer;
+            let transfer = Transfer {
+                incoming,
+                peer,
+                bytes: 0,
+                total,
+            };
+            state.transfers.insert(id, transfer);
+            id
+        };
+        self.refresh_tray();
+        Tracked { daemon: self, id }
+    }
+
+    /// Shows a send made by another `allay` process until it hangs up.
+    async fn follow(&self, client: &mut UnixStream, to: String) -> Result<(), Failure> {
+        let tracked = self.track(false, to.chars().take(64).collect(), 0);
+        while let Order::Progress { bytes, total } = control::read(client).await? {
+            tracked.update(bytes, total);
+        }
+        Ok(())
     }
 
     async fn receive(self: Rc<Self>, waiting: Waiting) {
@@ -375,11 +445,14 @@ impl Daemon {
                 };
                 let _turn = self.active.acquire().await?;
                 let mut meter = None;
+                let tracked = self.track(true, from.clone(), bytes);
                 let stored = incoming
                     .accept(&self.dir, mine, resume_for, |progress| {
+                        tracked.update(progress.bytes, progress.total_bytes);
                         meter.get_or_insert_with(Meter::quiet).update(progress)
                     })
                     .await;
+                drop(tracked);
                 // Only what was let in is announced, so that strangers cannot
                 // fill the screen.
                 let paths = stored.inspect_err(|error| {
@@ -601,15 +674,18 @@ impl Daemon {
                     self.announce();
                     Reply::Done
                 }
+                Order::Sending { to } => return self.follow(client, to).await,
                 Order::Pair => match self.pair(client).await {
                     Ok(name) => Reply::Paired { name },
                     Err(error) => Reply::Error {
                         message: error.to_string(),
                     },
                 },
-                Order::Hello { .. } | Order::Confirm { .. } => Reply::Error {
-                    message: "unexpected request".into(),
-                },
+                Order::Hello { .. } | Order::Confirm { .. } | Order::Progress { .. } => {
+                    Reply::Error {
+                        message: "unexpected request".into(),
+                    }
+                }
             };
             control::write(client, &reply).await?;
         }

@@ -13,7 +13,7 @@ use allay_net::{
     Connection, DEFAULT_PORT, Fingerprint, Purpose, connect, connect_first, local_addresses,
 };
 use tokio::net::TcpStream;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 use tokio_rustls::client::TlsStream;
 
@@ -21,7 +21,7 @@ use crate::args::Content;
 use crate::history::{self, Peer};
 use crate::local::{Local, enabled};
 use crate::progress::{Meter, count, size};
-use crate::{Failure, args, discover, intake};
+use crate::{Failure, args, discover, intake, progress_report};
 
 /// How long a send picked in a launcher may take before it is announced.
 const QUICK: Duration = Duration::from_secs(2);
@@ -227,14 +227,22 @@ async fn files(
     let new_meter = if several { Meter::quiet } else { Meter::new };
     // The clock starts at the first progress report, once the offer is accepted.
     let mut meter = None;
-    let sent = send(
+    // For the tray icon, from the moment of the offer.
+    let (report, latest) = watch::channel((0, manifest.bytes));
+    let sending = send(
         target.connection.stream,
         &local.name,
         manifest,
         mine,
-        |progress| meter.get_or_insert_with(new_meter).update(progress),
-    )
-    .await;
+        |progress| {
+            report.send_replace((progress.bytes, progress.total_bytes));
+            meter.get_or_insert_with(new_meter).update(progress);
+        },
+    );
+    let sent = tokio::select! {
+        sent = sending => sent,
+        never = progress_report::to_service(&target.label, latest) => match never {},
+    };
     let content = Record::Files {
         files: manifest.files,
         bytes: manifest.bytes,
