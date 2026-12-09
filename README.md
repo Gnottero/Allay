@@ -176,3 +176,7 @@ Current limits:
 
 Licensed under either [Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at
 your option.
+
+The Allay logo and name are not covered by these licences. The files in
+[docs/assets](docs/assets) are all rights reserved: you may use them to refer to
+this project, but forks and other projects need a name and logo of their own.
