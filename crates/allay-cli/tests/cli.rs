@@ -893,6 +893,41 @@ fn only_the_latest_texts_are_kept() {
     assert_eq!(desktop.shown().summary, "Text received");
 }
 
+#[test]
+fn the_tray_shows_a_send_until_it_ends_however_it_ends() {
+    let desktop = Desktop::without_server();
+    let (sender, receiver) = (Device::new(), Device::new());
+    let dest = TempDir::new().unwrap();
+    let panel = Panel::start(&desktop.address);
+    let _service = daemon_with_tray(&desktop, &sender, dest.path());
+    let panel = panel.icon();
+    let (_source, folder) = sample();
+    let print = fingerprint(&receiver);
+
+    for answered in [true, false] {
+        // Waiting to be let in holds the send still.
+        let into = TempDir::new().unwrap();
+        let mut asked = Process::receive(&receiver, into.path(), &["--visible"]);
+        let mut sending = offer(&sender, &asked, &["--fingerprint", &print], &folder);
+        let to = format!("Sending to {}: 0%", asked.address);
+        panel.menu_when(|menu| menu.find(&to).is_some());
+        assert!(panel.menu().find("Sending, 0%").is_some());
+        assert_eq!(panel.icon_name(), "");
+        assert_eq!(panel.drawn(), [22, 44]);
+
+        if answered {
+            asked.answer("y\n");
+            assert!(sending.wait().unwrap().success());
+        } else {
+            sending.kill().unwrap();
+            sending.wait().unwrap();
+        }
+        panel.menu_when(|menu| menu.find("Sending").is_none());
+        assert_eq!(panel.icon_name(), "document-send");
+        assert!(panel.drawn().is_empty());
+    }
+}
+
 // Running under systemd.
 
 #[test]

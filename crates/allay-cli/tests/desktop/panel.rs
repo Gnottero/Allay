@@ -106,6 +106,21 @@ impl Panel {
     }
 
     pub fn status(&self) -> String {
+        self.property("Status").try_into().unwrap()
+    }
+
+    pub fn icon_name(&self) -> String {
+        self.property("IconName").try_into().unwrap()
+    }
+
+    /// The sizes of the drawn icons.
+    pub fn drawn(&self) -> Vec<i32> {
+        let value = self.property("IconPixmap");
+        let icons: Vec<(i32, i32, Vec<u8>)> = value.try_into().unwrap();
+        icons.into_iter().map(|(width, ..)| width).collect()
+    }
+
+    fn property(&self, name: &str) -> OwnedValue {
         let reply = self
             .connection
             .call_method(
@@ -113,11 +128,10 @@ impl Panel {
                 "/StatusNotifierItem",
                 Some("org.freedesktop.DBus.Properties"),
                 "Get",
-                &("org.kde.StatusNotifierItem", "Status"),
+                &("org.kde.StatusNotifierItem", name),
             )
             .unwrap();
-        let value: OwnedValue = reply.body().deserialize().unwrap();
-        value.try_into().unwrap()
+        reply.body().deserialize().unwrap()
     }
 
     pub fn menu(&self) -> Entry {
