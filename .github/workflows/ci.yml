@@ -52,7 +52,7 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - name: Install the NDK
-        run: "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370"
+        run: $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "ndk;30.0.16248370"
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked --version 4.1.2
       - name: Build the core for the phone and check its size
