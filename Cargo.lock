@@ -9,6 +9,7 @@ dependencies = [
  "allay-core",
  "allay-linux",
  "allay-net",
+ "allay-service",
  "lexopt",
  "minicbor",
  "rustix",
@@ -61,6 +62,16 @@ name = "allay-proto"
 version = "0.1.0"
 dependencies = [
  "minicbor",
+]
+
+[[package]]
+name = "allay-service"
+version = "0.1.0"
+dependencies = [
+ "allay-core",
+ "allay-net",
+ "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]

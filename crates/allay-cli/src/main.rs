@@ -7,7 +7,6 @@ mod devices;
 mod discover;
 mod doctor;
 mod history;
-mod intake;
 mod local;
 mod pair;
 mod progress;

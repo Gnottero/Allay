@@ -18,6 +18,7 @@ path = "src/main.rs"
 [dependencies]
 allay-core = { path = "../allay-core" }
 allay-linux = { path = "../allay-linux" }
+allay-service = { path = "../allay-service" }
 allay-net = { path = "../allay-net" }
 lexopt = "0.3"
 minicbor = { version = "2", features = ["alloc", "derive"] }

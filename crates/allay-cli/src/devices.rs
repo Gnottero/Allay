@@ -1,8 +1,8 @@
-use crate::local::Local;
+use crate::local;
 use crate::{Failure, control};
 
 pub fn list() -> Result<(), Failure> {
-    let devices = Local::open()?.store.devices()?;
+    let devices = local::open()?.store.devices()?;
     if devices.is_empty() {
         println!("No paired devices. Pair one with `allay pair`.");
     }
@@ -19,7 +19,7 @@ pub fn list() -> Result<(), Failure> {
 }
 
 pub fn add_address(name: &str, address: &str) -> Result<(), Failure> {
-    if !Local::open()?.store.add_address(name, address)? {
+    if !local::open()?.store.add_address(name, address)? {
         return Err(format!("no paired device is called {name:?}").into());
     }
     println!("Will try {name} at {address}");
@@ -27,7 +27,7 @@ pub fn add_address(name: &str, address: &str) -> Result<(), Failure> {
 }
 
 pub async fn forget(name: &str) -> Result<(), Failure> {
-    if !Local::open()?.store.forget(name)? {
+    if !local::open()?.store.forget(name)? {
         return Err(format!("no paired device is called {name:?}").into());
     }
     control::reload().await;
