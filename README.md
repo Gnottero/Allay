@@ -1,4 +1,9 @@
-# Allay
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img src="docs/assets/logo.svg" alt="Allay" width="260">
+  </picture>
+</h1>
 
 Send files, folders and text between your Android phone and Linux computers,
 nearby or far away. Written in Rust to stay small and fast.

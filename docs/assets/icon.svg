@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<title>Allay</title>
+<rect width="64" height="64" rx="14" fill="#1f8fd6"/>
+<g transform="translate(8 8) scale(.75)"><path fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" d="M12 52 32 12 52 52"/><circle cx="32" cy="46" r="7" fill="#ffffff"/></g>
+</svg>
