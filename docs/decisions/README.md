@@ -13,3 +13,4 @@ the old one.
 - [0007: zbus and ksni for the Linux desktop](0007-dbus.md)
 - [0008: A history without message contents](0008-history.md)
 - [0009: A systemd user service tied to the graphical session](0009-user-service.md)
+- [0010: Keeping the phone reachable](0010-android-reachability.md) (draft)
