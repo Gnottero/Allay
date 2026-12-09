@@ -9,20 +9,20 @@ use tokio_rustls::server::TlsStream;
 
 use crate::control::Client;
 use crate::history::{self, Peer};
-use crate::intake::{
-    Arrival, KEEP_PARTIAL, VISIBLE_FOR, Waiting, advertise, announcement, describe, listed, listen,
-    stored_names, stranger,
-};
-use crate::local::Local;
+use crate::local::{self, Local};
 use crate::progress::Meter;
 use crate::prompt::confirm;
 use crate::{Failure, args};
+use allay_service::{
+    Arrival, KEEP_PARTIAL, VISIBLE_FOR, Waiting, advertise, announcement, describe, listed, listen,
+    stored_names, stranger,
+};
 
 pub async fn run(options: args::Receive) -> Result<(), Failure> {
     if !options.dir.is_dir() {
         return Err(format!("{} is not a folder", options.dir.display()).into());
     }
-    let local = Local::open()?;
+    let local = local::open()?;
     if let Err(error) = remove_stale_partials(&options.dir, KEEP_PARTIAL) {
         eprintln!("cannot clear old partial files: {error}");
     }

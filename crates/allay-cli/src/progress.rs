@@ -2,6 +2,7 @@ use std::io::{IsTerminal, Write};
 use std::time::{Duration, Instant};
 
 use allay_core::Progress;
+use allay_service::size;
 
 /// A single progress line on stderr, redrawn a few times a second.
 pub struct Meter {
@@ -76,41 +77,5 @@ impl Meter {
     fn rate(&self, bytes: u64) -> u64 {
         let moved = bytes.saturating_sub(self.had.unwrap_or(0));
         (moved as f64 / self.started.elapsed().as_secs_f64().max(0.001)) as u64
-    }
-}
-
-/// `1 file`, `2 files`.
-pub fn count(number: u64, noun: &str) -> String {
-    let plural = if number == 1 { "" } else { "s" };
-    format!("{number} {noun}{plural}")
-}
-
-/// Formats a size with decimal units.
-pub fn size(bytes: u64) -> String {
-    if bytes < 1000 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64 / 1000.0;
-    let mut unit = "kB";
-    for next in ["MB", "GB", "TB"] {
-        if value < 999.95 {
-            break;
-        }
-        value /= 1000.0;
-        unit = next;
-    }
-    format!("{value:.1} {unit}")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::size;
-
-    #[test]
-    fn formats_sizes() {
-        assert_eq!(size(999), "999 B");
-        assert_eq!(size(1500), "1.5 kB");
-        assert_eq!(size(999_999), "1.0 MB");
-        assert_eq!(size(2_000_000_000), "2.0 GB");
     }
 }

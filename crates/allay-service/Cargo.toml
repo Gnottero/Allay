@@ -1,0 +1,18 @@
+[package]
+name = "allay-service"
+description = "What the Allay service does, whatever the platform around it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+allay-core = { path = "../allay-core" }
+allay-net = { path = "../allay-net" }
+tokio = { version = "1", features = ["net", "rt", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false }

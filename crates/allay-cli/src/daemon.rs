@@ -26,10 +26,11 @@ use tokio_rustls::server::TlsStream;
 
 use crate::control::{self, Reply, Request as Order, Status};
 use crate::history::{self, Peer};
-use crate::intake::{self, Arrival, KEEP_PARTIAL, VISIBLE_FOR, Waiting};
-use crate::local::{Local, enabled};
-use crate::progress::{Meter, count, size};
+use crate::local::{self, Local, enabled};
+use crate::progress::Meter;
 use crate::{Failure, args, pair};
+use allay_service::{self as intake, Arrival, KEEP_PARTIAL, VISIBLE_FOR, Waiting};
+use allay_service::{count, size};
 
 /// Transfers written at the same time.
 const MAX_ACTIVE: usize = 4;
@@ -147,7 +148,7 @@ impl Asked {
 
 /// Runs until told to stop.
 pub async fn run(options: args::Daemon) -> Result<(), Failure> {
-    let local = Local::open()?;
+    let local = local::open()?;
     let dir = match options.dir {
         Some(dir) => dir,
         None => {

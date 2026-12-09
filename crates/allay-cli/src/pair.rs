@@ -7,12 +7,12 @@ use allay_net::{DEFAULT_PORT, Listener, Purpose, connect, local_addresses};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::control::{self, Client, Reply, Request as Order};
-use crate::local::Local;
+use crate::local::{self, Local};
 use crate::prompt::confirm;
 use crate::{Failure, args};
 
 pub async fn run(options: args::Pair) -> Result<(), Failure> {
-    let local = Local::open()?;
+    let local = local::open()?;
     match &options.address {
         Some(address) => initiate(&local, address).await,
         None => {
