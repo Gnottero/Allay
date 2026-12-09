@@ -12,7 +12,7 @@ use crate::history::{self, Peer};
 use crate::local::{self, Local};
 use crate::progress::Meter;
 use crate::prompt::confirm;
-use crate::{Failure, args};
+use crate::{Failure, args, discover};
 use allay_service::{
     Arrival, KEEP_PARTIAL, VISIBLE_FOR, Waiting, advertise, announcement, describe, listed, listen,
     stored_names, stranger,
@@ -51,7 +51,9 @@ pub async fn run(options: args::Receive) -> Result<(), Failure> {
     }
 
     let mut visible = options.visible || options.yes;
-    let advertisement = advertise(&local, port, visible);
+    let advertisement = discover::enabled()
+        .then(|| advertise(&local, port, visible))
+        .flatten();
     let until = Instant::now() + VISIBLE_FOR;
     let mut arrivals = listen(listener);
 
