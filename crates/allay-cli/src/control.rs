@@ -48,6 +48,20 @@ pub enum Request {
     /// The paired devices changed.
     #[n(6)]
     Reload,
+    /// A send is under way: `Progress` follows until the connection closes.
+    /// Neither is answered.
+    #[n(7)]
+    Sending {
+        #[n(0)]
+        to: String,
+    },
+    #[n(8)]
+    Progress {
+        #[n(0)]
+        bytes: u64,
+        #[n(1)]
+        total: u64,
+    },
 }
 
 #[derive(Debug, Encode, Decode)]
@@ -167,6 +181,11 @@ impl Client {
         Self::connect()
             .await?
             .ok_or_else(|| "the Allay service is not running. Start it with `allay daemon`".into())
+    }
+
+    /// Sends a request that gets no reply.
+    pub async fn tell(&mut self, request: &Request) -> Result<(), Failure> {
+        Ok(write(&mut self.0, request).await?)
     }
 
     /// Sends a request and reads one reply, turning a refusal into an error.

@@ -14,6 +14,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
 use crate::Choice;
+use crate::ring::ring;
 
 /// Characters of a menu entry that are shown.
 const MAX_LABEL: usize = 70;
@@ -31,6 +32,33 @@ pub struct Snapshot {
     pub waiting: Vec<Pending>,
     /// Received text still at hand, the newest first.
     pub texts: Vec<ReceivedText>,
+    /// Files on their way.
+    pub transfers: Vec<Transfer>,
+}
+
+/// Files being sent or received.
+#[derive(Debug, Clone)]
+pub struct Transfer {
+    /// Whether they are coming here.
+    pub incoming: bool,
+    /// The other device.
+    pub peer: String,
+    /// Bytes moved so far.
+    pub bytes: u64,
+    /// Bytes in all.
+    pub total: u64,
+}
+
+impl Transfer {
+    /// How far it has got, from 0 to 100.
+    pub fn percent(&self) -> u8 {
+        percent(self.bytes, self.total)
+    }
+}
+
+fn percent(bytes: u64, total: u64) -> u8 {
+    let done = u128::from(bytes) * 100;
+    done.checked_div(u128::from(total)).unwrap_or(0).min(100) as u8
 }
 
 /// Received text that can be copied.
@@ -131,8 +159,28 @@ impl Icon {
         let _ = self.choices.try_send(choice);
     }
 
+    /// How far all transfers together have got, while any are under way and
+    /// nothing waits for an answer, which matters more.
+    fn progress(&self) -> Option<u8> {
+        let transfers = &self.shown.transfers;
+        if transfers.is_empty() || !self.shown.waiting.is_empty() {
+            return None;
+        }
+        let sum = |of: fn(&Transfer) -> u64| transfers.iter().map(of).sum();
+        Some(percent(sum(|t| t.bytes), sum(|t| t.total)))
+    }
+
     /// One line on what is going on.
     fn state(&self) -> String {
+        if let Some(done) = self.progress() {
+            let incoming = self.shown.transfers.iter().filter(|t| t.incoming).count();
+            let doing = match incoming {
+                0 => "Sending",
+                n if n == self.shown.transfers.len() => "Receiving",
+                _ => "Transferring",
+            };
+            return format!("{doing}, {done}%");
+        }
         match self.shown.waiting.len() {
             0 if minutes_left(self.shown.visible_until).is_some() => {
                 "Visible to unpaired devices".into()
@@ -206,11 +254,27 @@ impl ksni::Tray for Icon {
 
     // Not every panel acts on the status, so the icon changes as well.
     fn icon_name(&self) -> String {
-        if self.shown.waiting.is_empty() {
-            "document-send".into()
-        } else {
+        if !self.shown.waiting.is_empty() {
             "dialog-question".into()
+        } else if self.progress().is_some() {
+            // A name would be preferred over the drawing.
+            String::new()
+        } else {
+            "document-send".into()
         }
+    }
+
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        let Some(done) = self.progress() else {
+            return Vec::new();
+        };
+        [22, 44]
+            .map(|size| ksni::Icon {
+                width: size,
+                height: size,
+                data: ring(size as u32, done),
+            })
+            .into()
     }
 
     fn attention_icon_name(&self) -> String {
@@ -231,6 +295,16 @@ impl ksni::Tray for Icon {
             text(&format!("Saving into {}", self.shown.folder)),
             MenuItem::Separator,
         ];
+        if !self.shown.transfers.is_empty() {
+            menu.extend(self.shown.transfers.iter().map(|transfer| {
+                let way = match transfer.incoming {
+                    true => "Receiving from",
+                    false => "Sending to",
+                };
+                text(&format!("{way} {}: {}%", transfer.peer, transfer.percent()))
+            }));
+            menu.push(MenuItem::Separator);
+        }
         if !self.shown.waiting.is_empty() {
             menu.extend(self.shown.waiting.iter().map(Self::request));
             menu.push(MenuItem::Separator);
@@ -305,6 +379,33 @@ mod tests {
             label(&"è".repeat(MAX_LABEL + 1)),
             format!("{}…", "è".repeat(MAX_LABEL))
         );
+    }
+
+    #[test]
+    fn shows_progress_unless_something_waits() {
+        let moving = |incoming, bytes, total| Transfer {
+            incoming,
+            peer: "pc".into(),
+            bytes,
+            total,
+        };
+        let mut icon = Icon {
+            shown: Snapshot {
+                transfers: vec![moving(false, 30, 100), moving(false, 90, 300)],
+                ..Snapshot::default()
+            },
+            choices: mpsc::channel(1).0,
+        };
+        assert_eq!(icon.state(), "Sending, 30%");
+        icon.shown.transfers.push(moving(true, 0, 0));
+        assert_eq!(icon.state(), "Transferring, 30%");
+        icon.shown.waiting.push(Pending {
+            request: 1,
+            title: "a".into(),
+            details: Vec::new(),
+        });
+        assert_eq!(icon.progress(), None);
+        assert_eq!(moving(true, u64::MAX, u64::MAX).percent(), 100);
     }
 
     #[test]

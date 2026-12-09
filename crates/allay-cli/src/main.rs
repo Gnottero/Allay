@@ -11,6 +11,7 @@ mod intake;
 mod local;
 mod pair;
 mod progress;
+mod progress_report;
 mod prompt;
 mod receive;
 mod send;
