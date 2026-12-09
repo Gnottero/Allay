@@ -24,3 +24,6 @@ which avoids the licence but means more code to keep in step on both sides.
 An APK shipped with UniFFI inside must tell recipients where its source can be had (the MPL asks this of executables); the install guide in #65 does so. A new dependency
 with another licence still needs its own check. The library built for the phone
 is measured in CI (`scripts/check-ffi-size.sh`) against a budget of 3 MB.
+
+The generated Kotlin needs JNA, which is dual-licensed LGPL-2.1 or Apache-2.0.
+We use it under Apache-2.0.
