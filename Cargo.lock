@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "allay-cli"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "allay-core",
  "allay-linux",
@@ -20,7 +20,7 @@ dependencies = [
 
 [[package]]
 name = "allay-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "allay-proto",
  "blake3",
@@ -33,7 +33,7 @@ dependencies = [
 
 [[package]]
 name = "allay-linux"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "allay-core",
  "futures-lite",
@@ -44,7 +44,7 @@ dependencies = [
 
 [[package]]
 name = "allay-net"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "allay-proto",
  "aws-lc-rs",
@@ -58,7 +58,7 @@ dependencies = [
 
 [[package]]
 name = "allay-proto"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "minicbor",
 ]
