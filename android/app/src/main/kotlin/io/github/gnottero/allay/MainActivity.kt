@@ -21,7 +21,9 @@ class MainActivity : Activity() {
         }
         text.text = try {
             "Allay core ${coreVersion()}\n\nThis device's fingerprint:\n" +
-                deviceFingerprint(filesDir.path, Build.MODEL)
+                // Not filesDir: that one goes into cloud backups, and the key of this
+                // device must not be restored on another.
+                deviceFingerprint(noBackupFilesDir.path, Build.MODEL)
         } catch (error: Exception) {
             "The Rust core failed: $error"
         }
