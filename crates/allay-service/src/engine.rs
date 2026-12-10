@@ -422,7 +422,7 @@ impl<U: Ui + 'static> Engine<U> {
     /// opened until the user says so.
     fn keep(&self, from: String, text: String) {
         let body = format!("From {from}:\n{text}");
-        let link = web_link(&text).is_some();
+        let link = web_link(&text).map(str::to_owned);
         let (id, dropped) = {
             let mut state = self.state.borrow_mut();
             state.next_text += 1;
