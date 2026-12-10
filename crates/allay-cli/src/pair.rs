@@ -1,14 +1,11 @@
-use std::net::SocketAddr;
-
-use allay_core::{Error, Pairing, Session, pair_as_initiator, pair_as_responder};
-use allay_net::{DEFAULT_PORT, Listener, Purpose, connect, local_addresses};
+use allay_core::{Pairing, Session, pair_as_responder};
+use allay_net::{DEFAULT_PORT, Listener, Purpose};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::control::{self, Client, Reply, Request as Order};
 use crate::local::{self, Local};
 use crate::prompt::confirm;
 use crate::{Failure, args};
-use allay_service::remember;
 
 pub async fn run(options: args::Pair) -> Result<(), Failure> {
     let local = local::open()?;
@@ -51,26 +48,10 @@ async fn through_service(mut client: Client) -> Result<(), Failure> {
 }
 
 async fn initiate(local: &Local, address: &str) -> Result<(), Failure> {
-    let connection = connect(address, &local.identity, Purpose::Pairing, None)
-        .await
-        .map_err(|e| format!("cannot connect to {address}: {e}. Is `allay pair` running there?"))?;
-    let session = Session {
-        initiator: local.identity.fingerprint(),
-        responder: connection.peer,
-        binding: connection.binding,
-    };
-    let pairing = match pair_as_initiator(connection.stream, session).await {
-        Ok(pairing) => pairing,
-        // A running service hangs up when nobody there is pairing.
-        Err(Error::Io(_)) => {
-            return Err(format!(
-                "{address} is not waiting to pair: run `allay pair` on that device first"
-            )
-            .into());
-        }
-        Err(error) => return Err(error.into()),
-    };
-    complete(local, pairing, connection.peer.0, Some(host(address))).await
+    let started = allay_service::start(local, address).await?;
+    println!("Code: {}", started.pairing.code());
+    let accepted = confirm("Does the other device show the same code?").await?;
+    done(started.finish(local, accepted).await?).await
 }
 
 async fn wait(local: &Local, port: u16) -> Result<(), Failure> {
@@ -97,7 +78,7 @@ async fn wait(local: &Local, port: u16) -> Result<(), Failure> {
             binding: connection.binding,
         };
         match pair_as_responder(connection.stream, session).await {
-            Ok(pairing) => return complete(local, pairing, connection.peer.0, None).await,
+            Ok(pairing) => return complete(local, pairing, connection.peer.0).await,
             Err(error) => eprintln!("{address}: {error}"),
         }
     }
@@ -107,25 +88,14 @@ async fn complete<S: AsyncRead + AsyncWrite + Unpin>(
     local: &Local,
     pairing: Pairing<S>,
     key_hash: [u8; 32],
-    typed: Option<String>,
 ) -> Result<(), Failure> {
     println!("Code: {}", pairing.code());
     let accepted = confirm("Does the other device show the same code?").await?;
-    let mine = local_addresses(DEFAULT_PORT);
-    let peer = pairing.finish(accepted, &local.name, mine).await?;
-    let name = remember(local, peer, key_hash, typed)?;
+    done(allay_service::finish(local, pairing, accepted, key_hash, None).await?).await
+}
+
+async fn done(name: String) -> Result<(), Failure> {
     control::reload().await;
     println!("Paired with {name}");
     Ok(())
-}
-
-/// An address without its port, which was the one for pairing.
-fn host(address: &str) -> String {
-    if let Ok(socket) = address.parse::<SocketAddr>() {
-        return socket.ip().to_string();
-    }
-    match address.rsplit_once(':') {
-        Some((host, port)) if !host.contains(':') && port.parse::<u16>().is_ok() => host.to_owned(),
-        _ => address.to_owned(),
-    }
 }
