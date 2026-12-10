@@ -10,6 +10,9 @@ use tokio::runtime::Runtime;
 
 uniffi::setup_scaffolding!();
 
+mod receiver;
+pub use receiver::{Progress, Receiver, Screen, Status};
+
 /// What went wrong, in words fit for the user.
 #[derive(Debug, uniffi::Error, PartialEq, Eq)]
 pub enum AllayError {
