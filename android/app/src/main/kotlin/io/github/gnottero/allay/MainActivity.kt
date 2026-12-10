@@ -37,6 +37,8 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,13 +90,13 @@ class MainActivity : ComponentActivity() {
 
 /** Not filesDir: that one goes into cloud backups, and the key of this device
  *  must not be restored on another. */
-private val Context.state: String get() = noBackupFilesDir.path
+internal val Context.state: String get() = noBackupFilesDir.path
 
 /** What computers will call this phone: the name the user gave it, if any. */
-private val Context.phoneName: String
+internal val Context.phoneName: String
     get() = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
 
-private fun Throwable.words(): String = (this as? AllayException.Failed)?.reason ?: toString()
+internal fun Throwable.words(): String = (this as? AllayException.Failed)?.reason ?: toString()
 
 /** A pairing in progress, as the screen shows it. */
 private sealed interface Step {
@@ -117,6 +119,7 @@ private fun Screen() {
     var address by remember { mutableStateOf("") }
     var step by remember { mutableStateOf<Step?>(null) }
     var chosen by remember { mutableStateOf<PairedDevice?>(null) }
+    val asked by Notices.asked.collectAsState()
 
     fun reload() = scope.launch {
         try {
@@ -167,14 +170,47 @@ private fun Screen() {
     }
 
     // Android 17 lets an app reach the local network only with this permission.
-    val askNetwork = rememberLauncherForActivityResult(RequestPermission()) { granted ->
-        if (granted) pair() else note = "Pairing needs the Nearby devices permission. If Android no longer asks, allow it in the app's settings."
+    var granted by remember { mutableStateOf({}) }
+    val askNetwork = rememberLauncherForActivityResult(RequestPermission()) { yes ->
+        if (yes) granted() else note = "Pairing needs the Nearby devices permission. If Android no longer asks, allow it in the app's settings."
+    }
+    fun withNetwork(then: () -> Unit) {
+        val needed = Build.VERSION.SDK_INT >= 37 && context.checkSelfPermission(
+            Manifest.permission.ACCESS_LOCAL_NETWORK,
+        ) != PackageManager.PERMISSION_GRANTED
+        if (needed) {
+            granted = then
+            askNetwork.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        } else {
+            then()
+        }
+    }
+
+    // Pairing started from a computer: the running service waits for it.
+    fun waitForComputer() {
+        val receiver = Reachable.receiver ?: return run { note = "Turn Allay on first, with its tile." }
+        note = null
+        receiver.pair()
+    }
+    fun answerComputer(yes: Boolean) {
+        Reachable.receiver?.confirm(yes)
+        Notices.asked.value = null
+    }
+    LaunchedEffect(asked) {
+        (asked as? Asked.Ended)?.let {
+            note = it.words
+            Notices.asked.value = null
+            reload()
+        }
     }
 
     DisposableEffect(Unit) {
         reload()
         // Leaving the screen hangs up a pairing that is still waiting.
-        onDispose { (step as? Step.Compare)?.pairing?.close() }
+        onDispose {
+            (step as? Step.Compare)?.pairing?.close()
+            if (Notices.asked.value != null) answerComputer(false)
+        }
     }
 
     Scaffold { padding ->
@@ -190,18 +226,14 @@ private fun Screen() {
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     )
                     if (step == null) {
-                        Button(
-                            onClick = {
-                                val needed = Build.VERSION.SDK_INT >= 37 && context.checkSelfPermission(
-                                    Manifest.permission.ACCESS_LOCAL_NETWORK,
-                                ) != PackageManager.PERMISSION_GRANTED
-                                if (needed) askNetwork.launch(Manifest.permission.ACCESS_LOCAL_NETWORK) else pair()
-                            },
-                            enabled = address.isNotBlank(),
-                        ) { Text("Pair") }
+                        Button({ withNetwork(::pair) }, enabled = address.isNotBlank()) { Text("Pair") }
                     } else {
                         CircularProgressIndicator()
                     }
+                }
+                Text("Or start pairing on the computer, while Allay is on:", Modifier.padding(top = 8.dp))
+                Button({ withNetwork(::waitForComputer) }, enabled = step == null && asked == null) {
+                    Text("Wait for a computer")
                 }
                 note?.let { Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.primary) }
                 Heading("Paired devices")
@@ -234,6 +266,26 @@ private fun Screen() {
             confirmButton = { TextButton({ answer(pairing, true) }) { Text("Yes, pair") } },
             dismissButton = { TextButton({ answer(pairing, false) }) { Text("No") } },
         )
+    }
+
+    when (val now = asked) {
+        is Asked.Waiting -> AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Waiting for the computer") },
+            text = {
+                val addresses = now.addresses.ifEmpty { listOf("(this phone has no network address)") }
+                Text("On the computer, run one of:\n" + addresses.joinToString("\n") { "allay pair $it" })
+            },
+            confirmButton = { TextButton({ answerComputer(false) }) { Text("Cancel") } },
+        )
+        is Asked.Compare -> AlertDialog(
+            onDismissRequest = {},
+            title = { Text(now.code, style = MaterialTheme.typography.displaySmall) },
+            text = { Text("Does the computer show the same code?") },
+            confirmButton = { TextButton({ answerComputer(true) }) { Text("Yes, pair") } },
+            dismissButton = { TextButton({ answerComputer(false) }) { Text("No") } },
+        )
+        else -> {}
     }
 
     chosen?.let { device ->
