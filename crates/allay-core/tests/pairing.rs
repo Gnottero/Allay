@@ -126,6 +126,47 @@ fn remembers_and_forgets_devices() {
 }
 
 #[test]
+fn renames_devices() {
+    let home = TempDir::new().unwrap();
+    let store = Store::open(home.path().join("state")).unwrap();
+    store.remember(device("laptop", 1)).unwrap();
+    store.remember(device("desk", 2)).unwrap();
+
+    assert_eq!(store.rename("nobody", "x").unwrap(), None);
+    assert_eq!(
+        store.rename("laptop", " work\n ").unwrap().as_deref(),
+        Some("work")
+    );
+    // Names stay unique, and keeping one's own name is not a clash.
+    assert_eq!(
+        store.rename("desk", "work").unwrap().as_deref(),
+        Some("work-2")
+    );
+    assert_eq!(
+        store.rename("work", "work").unwrap().as_deref(),
+        Some("work")
+    );
+    assert_eq!(store.rename("work", "").unwrap().as_deref(), Some("device"));
+    // A name that only looks like another one is the same name.
+    assert_eq!(
+        store.rename("work-2", "\u{202e}device").unwrap().as_deref(),
+        Some("device-2")
+    );
+    let names: Vec<String> = store
+        .devices()
+        .unwrap()
+        .into_iter()
+        .map(|d| d.name)
+        .collect();
+    assert_eq!(names, ["device", "device-2"]);
+    // The key is what matters, and it stays.
+    assert_eq!(
+        store.device(Fingerprint([1; 32])).unwrap().unwrap().name,
+        "device"
+    );
+}
+
+#[test]
 fn state_is_private_and_secrets_persist() {
     let home = TempDir::new().unwrap();
     let dir = home.path().join("state");

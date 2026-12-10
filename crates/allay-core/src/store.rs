@@ -10,6 +10,7 @@ use allay_proto::Fingerprint;
 use minicbor::{Decode, Encode};
 use rustix::fs::{FlockOperation, flock};
 
+use crate::displayable;
 use crate::send::printable;
 
 const DEVICES: &str = "devices";
@@ -119,24 +120,27 @@ impl Store {
             .manual
             .or_else(|| same.and_then(|old| old.manual.clone()));
         devices.retain(|other| other.key_hash != device.key_hash);
-
-        let wanted: String = printable(&device.name).trim().chars().take(64).collect();
-        let wanted = if wanted.is_empty() {
-            "device".to_owned()
-        } else {
-            wanted
-        };
-        device.name = wanted.clone();
-        let mut number = 1;
-        while devices.iter().any(|other| other.name == device.name) {
-            number += 1;
-            device.name = format!("{wanted}-{number}");
-        }
-
+        device.name = unique(&device.name, &devices);
         let name = device.name.clone();
         devices.push(device);
         self.save(&devices)?;
         Ok(name)
+    }
+
+    /// Gives a device another name. Returns the name it was stored under, made
+    /// unique like a paired one, or None if there is no device called `old`.
+    pub fn rename(&self, old: &str, new: &str) -> io::Result<Option<String>> {
+        let _lock = self.lock()?;
+        let mut devices = self.devices()?;
+        let Some(at) = devices.iter().position(|d| d.name == old) else {
+            return Ok(None);
+        };
+        let mut device = devices.remove(at);
+        device.name = unique(new, &devices);
+        let name = device.name.clone();
+        devices.insert(at, device);
+        self.save(&devices)?;
+        Ok(Some(name))
     }
 
     /// Records addresses a paired device reported, ahead of older ones.
@@ -212,6 +216,29 @@ impl Store {
         flock(&file, FlockOperation::LockExclusive)?;
         Ok(file)
     }
+}
+
+/// `wanted`, cleaned and shortened, with a number added if another device in
+/// `devices` already has that name. Characters that reorder text go too, so that
+/// two names that look the same are the same.
+fn unique(wanted: &str, devices: &[Device]) -> String {
+    let wanted: String = printable(&displayable(wanted))
+        .trim()
+        .chars()
+        .take(64)
+        .collect();
+    let wanted = if wanted.is_empty() {
+        "device".to_owned()
+    } else {
+        wanted
+    };
+    let mut name = wanted.clone();
+    let mut number = 1;
+    while devices.iter().any(|other| other.name == name) {
+        number += 1;
+        name = format!("{wanted}-{number}");
+    }
+    name
 }
 
 /// Replaces `path` as a whole, readable by its owner only.
