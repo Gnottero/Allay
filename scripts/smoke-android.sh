@@ -7,6 +7,10 @@ cd "$(dirname "$0")/.."
 apk=android/app/build/outputs/apk/release/app-release.apk
 app=io.github.gnottero.allay
 
+# An emulator that was just started takes a while before it can install.
+adb wait-for-device
+until [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do sleep 2; done
+
 adb install -r "$apk" > /dev/null
 adb logcat -c
 adb shell am start -W -n "$app/.MainActivity" > /dev/null
