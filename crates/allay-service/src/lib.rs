@@ -13,10 +13,10 @@ mod ui;
 
 pub use engine::{Engine, PairTalk, Tracked};
 pub use format::{Meter, count, size};
-pub use history::{Peer, record};
+pub use history::{Peer, history_line, record};
 pub use intake::*;
 pub use local::Local;
-pub use pair::remember;
+pub use pair::{Started, finish, remember, start};
 pub use send::{Load, Outcome, Platform, Wanted, deliver, together};
 pub use ui::{Choice, Pending, ReceivedText, Snapshot, Transfer, Ui, percent};
 
