@@ -194,6 +194,18 @@ fn run(
     drop(tasks);
 }
 
+/// Characters of a notification body, as on the desktop.
+const MAX_BODY: usize = 400;
+
+/// A peer's words made safe to show: no control or bidi characters, not too long.
+fn clean(body: &str) -> String {
+    let body = displayable(body);
+    match body.char_indices().nth(MAX_BODY) {
+        Some((end, _)) => format!("{}…", &body[..end]),
+        None => body,
+    }
+}
+
 /// The app as the service's screen.
 struct Phone {
     screen: Box<dyn Screen>,
@@ -201,19 +213,19 @@ struct Phone {
 
 impl Ui for Phone {
     fn ask(&self, request: u32, body: String, open_for: Duration) {
-        self.screen.ask(request, body, open_for.as_secs());
+        self.screen.ask(request, clean(&body), open_for.as_secs());
     }
     fn withdraw(&self, request: u32) {
         self.screen.withdraw(request);
     }
     fn text(&self, text: u32, body: String, link: Option<String>) {
-        self.screen.text(text, body, link);
+        self.screen.text(text, clean(&body), link);
     }
     fn forget(&self, text: u32) {
         self.screen.forget(text);
     }
     fn tell(&self, summary: &'static str, body: String) {
-        self.screen.tell(summary.to_owned(), body);
+        self.screen.tell(summary.to_owned(), clean(&body));
     }
     fn show(&self, snapshot: Snapshot) {
         let visible_for = snapshot
@@ -359,6 +371,15 @@ mod tests {
 
     fn path(dir: &tempfile::TempDir) -> String {
         dir.path().to_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn cleans_and_shortens_bodies() {
+        assert_eq!(clean("a\u{202e}b\u{7}"), displayable("a\u{202e}b\u{7}"));
+        assert_eq!(
+            clean(&"è".repeat(MAX_BODY + 5)),
+            format!("{}…", "è".repeat(MAX_BODY))
+        );
     }
 
     #[test]
