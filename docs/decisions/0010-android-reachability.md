@@ -1,6 +1,6 @@
 # 0010: Keeping the phone reachable
 
-Status: draft. The overnight result is still missing (marked TODO below).
+Status: accepted
 
 ## Context
 The phone has to accept a transfer while locked, until the user turns Allay
@@ -34,18 +34,23 @@ aggressive power manager, plus an Android 17 emulator.
   `ACCESS_LOCAL_NETWORK`, `NsdManager.registerService` throws
   `SecurityException` (it kills the service) and an incoming TCP connection
   got no answer. With the permission granted both work.
-- **Overnight, idle (about 8 hours, unplugged, locked).** TODO: LAN and
-  Tailscale answers and longest gap, whether Doze was reached, whether the
-  service restarted, battery used.
+- **Overnight, idle (8 hours, unplugged, locked, on Wi-Fi).** Asked once a
+  minute over LAN and Tailscale, with the battery exemption and the vendor
+  setting on and no Wi-Fi lock. LAN answered 476 of 481 times, Tailscale 478
+  of 481. Each miss was a single minute; the longest gap was 140 seconds. The
+  service never restarted. The phone was in light Doze nearly all night but
+  never entered deep Doze on its own, probably because it has no
+  significant-motion sensor. Deep Doze was only tested forced, and briefly.
+  The whole phone used about 1% of its battery an hour.
 
 ## Decision
-TODO: confirm after the overnight result. Proposed:
 - A `connectedDevice` foreground service, started from the tile through an
   invisible activity, and from a boot receiver.
 - The app checks whether the service really runs instead of trusting its saved
   state.
 - Onboarding sends the user to the vendor's app-launch setting and the battery
   exemption, and says the phone is reachable after the first unlock.
+- No Wi-Fi lock: the phone stayed reachable overnight without one.
 - Declare `ACCESS_LOCAL_NETWORK` and `CHANGE_WIFI_MULTICAST_STATE`, and handle
   a refused permission without killing the service.
 - The staging journal and its lock live in the app's private storage, because
@@ -56,6 +61,8 @@ Reachability depends on a vendor setting the app cannot change for the user.
 `staging.rs` as written never resumes and never cleans on Android until #61
 moves its journal.
 
-Not tested: Android 15 foreground-service limits on `connectedDevice`, the tile
+Not tested: a whole night in deep Doze (it needs a phone that enters it on its
+own), whether the vendor setting is enough without the battery exemption,
+Android 15 foreground-service limits on `connectedDevice`, the tile
 while the phone is locked, a VPN interface on Android 17, outgoing connections
 and mDNS browsing on Android 17, and a real Android 17 phone.
