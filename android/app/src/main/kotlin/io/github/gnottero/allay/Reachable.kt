@@ -72,7 +72,8 @@ class Reachable : Service() {
             .setContentIntent(
                 PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE),
             )
-            .addAction(Notification.Action.Builder(null, label, button).build())
+            // Becoming visible needs the unlock; hiding does not.
+            .addAction(Notification.Action.Builder(null, label, button).setAuthenticationRequired(!visible).build())
             .build()
     }
 
@@ -90,8 +91,11 @@ class Reachable : Service() {
 
     /** Starts the core. False, after telling the user why, if it cannot. */
     private fun listen(): Boolean {
+        @Suppress("DEPRECATION") // Plain paths still work in Download, which the core needs.
+        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         val notices = Notices(
             this,
+            downloads.path,
             onStatus = { status ->
                 val now = status.visibleFor != null
                 if (now != visible) {
@@ -104,8 +108,6 @@ class Reachable : Service() {
                 mainExecutor.execute { stopSelf() }
             },
         )
-        @Suppress("DEPRECATION") // Plain paths still work in Download, which the core needs.
-        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         return try {
             downloads.mkdirs()
             receiver = Receiver.start(state, phoneName, downloads.path, PORT, notices)

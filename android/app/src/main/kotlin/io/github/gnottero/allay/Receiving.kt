@@ -10,6 +10,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.media.MediaScannerConnection
 import android.net.Uri
 import kotlinx.coroutines.flow.MutableStateFlow
 import uniffi.allay_ffi.Screen
@@ -29,7 +30,10 @@ private const val TEXT = 2000
 private const val TOLD = 3000
 
 /** The core's screen on the phone: notifications, and pairing for the settings screen. */
-class Notices(private val context: Context, private val onStatus: (Status) -> Unit, private val onStopped: (String) -> Unit) : Screen {
+class Notices(
+    private val context: Context,
+    private val downloads: String,
+    private val onStatus: (Status) -> Unit, private val onStopped: (String) -> Unit) : Screen {
     companion object {
         /** What the settings screen shows of a pairing started from a computer. */
         val asked = MutableStateFlow<Asked?>(null)
@@ -66,7 +70,8 @@ class Notices(private val context: Context, private val onStatus: (Status) -> Un
         val id = ASK + request.toInt()
         val notification = note("ask", "Accept from an unpaired device?", body)
             .setTimeoutAfter(seconds.toLong() * 1000)
-            .addAction(Notification.Action.Builder(null, "Accept", act("accept", request, id)).build())
+            // Letting someone in needs the unlock, as turning Allay on does.
+            .addAction(Notification.Action.Builder(null, "Accept", act("accept", request, id)).setAuthenticationRequired(true).build())
             .addAction(Notification.Action.Builder(null, "Reject", act("reject", request, -id)).build())
             .setDeleteIntent(act("reject", request, -id))
             .build()
@@ -78,7 +83,7 @@ class Notices(private val context: Context, private val onStatus: (Status) -> Un
     override fun text(text: UInt, body: String, link: String?) {
         val id = TEXT + text.toInt()
         val builder = note("text", "Text received", body)
-            .addAction(Notification.Action.Builder(null, "Copy", act("copy", text, id)).build())
+            .addAction(Notification.Action.Builder(null, "Copy", act("copy", text, id)).setAuthenticationRequired(true).build())
         link?.let {
             // The notification opens it: Android lets nothing else start an activity from here.
             val open = PendingIntent.getActivity(context, id, Intent(Intent.ACTION_VIEW, Uri.parse(it)), PendingIntent.FLAG_IMMUTABLE)
@@ -90,12 +95,18 @@ class Notices(private val context: Context, private val onStatus: (Status) -> Un
     override fun forget(text: UInt) = manager.cancel(TEXT + text.toInt())
 
     override fun tell(summary: String, body: String) {
-        val downloads = PendingIntent.getActivity(
+        val open = PendingIntent.getActivity(
             context, 0, Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE,
         )
         val builder = note("told", summary, body).setAutoCancel(true)
-        if (summary == "Files received") builder.setContentIntent(downloads)
+        if (summary == "Files received") {
+            builder.setContentIntent(open)
+            // Files renamed into place are not indexed by themselves, so the
+            // Files app would not list them. Scanning a folder covers what is in it.
+            // ponytail: rescans all of Download; scan only the new items if that gets slow.
+            MediaScannerConnection.scanFile(context, arrayOf(downloads), null, null)
+        }
         manager.notify(TOLD + told++ % 100, builder.build())
     }
 
