@@ -36,8 +36,11 @@ dependencies = [
 name = "allay-ffi"
 version = "0.1.0"
 dependencies = [
+ "allay-core",
+ "allay-net",
  "allay-service",
  "tempfile",
+ "tokio",
  "uniffi",
 ]
 
