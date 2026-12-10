@@ -9,6 +9,14 @@ project follows [Semantic Versioning](https://semver.org).
 - Android: a Quick Settings tile turns Allay on and off, like Bluetooth. On
   stays on after a reboot, from the first unlock, and while on a silent
   notification shows it. Receiving comes in a later version.
+- Android: a settings screen, opened from the app icon or by long-pressing the
+  tile. The phone pairs with a computer running `allay pair` by comparing the
+  6-digit code; paired devices can be renamed and removed, and the history is
+  shown.
+
+### Changed
+- A device name that differs from another only by characters that reorder
+  text is treated as the same name, so it gets a number added.
 
 ## [0.1.0] - 2026-12-09
 

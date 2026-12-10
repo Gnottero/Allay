@@ -1,4 +1,8 @@
-plugins { id("com.android.application") version "9.5.3" }
+plugins {
+    id("com.android.application") version "9.5.3"
+    // Must match the Kotlin that AGP brings.
+    id("org.jetbrains.kotlin.plugin.compose") version "2.2.10"
+}
 
 android {
     namespace = "io.github.gnottero.allay"
@@ -32,4 +36,8 @@ android {
 
 dependencies {
     implementation("net.java.dev.jna:jna:5.19.1@aar")
+    // The settings screen (#60).
+    implementation(platform("androidx.compose:compose-bom:2026.09.00"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.activity:activity-compose:1.13.0")
 }

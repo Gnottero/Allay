@@ -169,7 +169,7 @@ Current limits:
 - Long distance over a VPN you already use (Tailscale, WireGuard, ...)
 - Offline transfer with no shared network
 - Encrypted, with paired devices and approved guests
-- On Android, a Quick Settings toggle and share-sheet targets
+- On Android, a Quick Settings toggle, share-sheet targets and one small settings screen
 - On Linux, a small background service with notifications and tray
 
 ## Licence
