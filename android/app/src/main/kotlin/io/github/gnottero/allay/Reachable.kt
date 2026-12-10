@@ -12,8 +12,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Environment
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import android.util.Log
+import uniffi.allay_ffi.AllayException
+import uniffi.allay_ffi.Receiver
 
 // How Allay stays reachable: docs/decisions/0010-android-reachability.md.
 
@@ -27,7 +31,10 @@ fun Context.turn(on: Boolean) {
     wanted().edit().putBoolean("on", on).apply()
 }
 
-/** While this service runs, the phone is reachable. Receiving itself arrives with #61. */
+/** allay_net::DEFAULT_PORT, the port computers try. */
+private const val PORT: UShort = 47657u
+
+/** While this service runs, the phone is reachable: the core listens and receives into Download. */
 class Reachable : Service() {
     companion object {
         /**
@@ -36,7 +43,15 @@ class Reachable : Service() {
          */
         var running = false
             private set
+
+        /** The core's receiving service, while this one runs. */
+        @Volatile
+        var receiver: Receiver? = null
+            private set
     }
+
+    /** Whether unpaired devices may ask, as the notification last said. */
+    private var visible = false
 
     override fun onBind(intent: Intent?) = null
 
@@ -45,22 +60,66 @@ class Reachable : Service() {
         running = true
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val channel = NotificationChannel("on", "Reachable", NotificationManager.IMPORTANCE_MIN)
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        val notification = Notification.Builder(this, "on")
+    /** The silent "Allay is on", with the button that lets unpaired devices ask. */
+    private fun onNotice(): Notification {
+        val (label, action) = if (visible) "Hide" to "hidden" else "Visible for 10 minutes" to "visible"
+        val button = PendingIntent.getBroadcast(
+            this, 0, Intent(this, Act::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE,
+        )
+        return Notification.Builder(this, "on")
             .setSmallIcon(R.drawable.mark)
-            .setContentTitle("Allay is on")
+            .setContentTitle(if (visible) "Allay is on, visible to everyone" else "Allay is on")
             .setContentIntent(
                 PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE),
             )
+            .addAction(Notification.Action.Builder(null, label, button).build())
             .build()
-        startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val channel = NotificationChannel("on", "Reachable", NotificationManager.IMPORTANCE_MIN)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        startForeground(1, onNotice(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        if (receiver == null && !listen()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         TileService.requestListeningState(this, ComponentName(this, Toggle::class.java))
         return START_STICKY
     }
 
+    /** Starts the core. False, after telling the user why, if it cannot. */
+    private fun listen(): Boolean {
+        val notices = Notices(
+            this,
+            onStatus = { status ->
+                val now = status.visibleFor != null
+                if (now != visible) {
+                    visible = now
+                    getSystemService(NotificationManager::class.java).notify(1, onNotice())
+                }
+            },
+            onStopped = { reason ->
+                Log.w("allay", "the service stopped: $reason")
+                mainExecutor.execute { stopSelf() }
+            },
+        )
+        @Suppress("DEPRECATION") // Plain paths still work in Download, which the core needs.
+        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        return try {
+            downloads.mkdirs()
+            receiver = Receiver.start(state, phoneName, downloads.path, PORT, notices)
+            true
+        } catch (error: AllayException) {
+            notices.tell("Allay could not turn on", error.words())
+            false
+        }
+    }
+
     override fun onDestroy() {
+        // Returns once the port is free, so that turning on again can use it.
+        receiver?.stop()
+        receiver = null
         running = false
         TileService.requestListeningState(this, ComponentName(this, Toggle::class.java))
         super.onDestroy()
