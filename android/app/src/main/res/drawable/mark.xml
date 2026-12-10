@@ -1,0 +1,7 @@
+<!-- The Allay mark (docs/assets/mark.svg) in one colour, for the tile and the notification. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
+    <path android:pathData="M12,52 L32,12 L52,52" android:strokeColor="#FFFFFFFF" android:strokeWidth="10"
+        android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M25,46 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0" android:fillColor="#FFFFFFFF" />
+</vector>
