@@ -82,7 +82,7 @@ jobs:
       - name: Start the app on the emulator
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
-          api-level: 37.0
+          api-level: "37.0"
           target: default
           arch: x86_64
           script: ./scripts/smoke-android.sh
