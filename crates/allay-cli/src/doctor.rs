@@ -19,8 +19,8 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::control::{Client, Reply, Request, Status};
 use crate::local::{self, state_dir};
-use crate::send::together;
 use crate::{Failure, discover};
+use allay_service::together;
 
 /// How long a paired device is given to answer.
 const ANSWER: Duration = Duration::from_secs(8);

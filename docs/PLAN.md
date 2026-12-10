@@ -52,7 +52,7 @@ crates/
   allay-proto   messages and framing, no I/O (fuzzed)
   allay-core    transfer engine, pairing, trust store, resume, history
   allay-net     TCP + TLS, mDNS, address book
-  allay-service the service engine (asking, receiving, pairing, history) behind a Ui trait
+  allay-service the service engine (asking, receiving, sending, pairing, history) behind Ui and Platform traits
   allay-linux   notifications, tray, clipboard; later BlueZ + NetworkManager
   allay-cli     the single `allay` binary (daemon and client subcommands)
   allay-ffi     UniFFI bindings for Android

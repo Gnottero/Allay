@@ -8,6 +8,7 @@ mod history;
 mod intake;
 mod local;
 mod pair;
+mod send;
 mod ui;
 
 pub use engine::{Engine, PairTalk, Tracked};
@@ -16,6 +17,7 @@ pub use history::{Peer, record};
 pub use intake::*;
 pub use local::Local;
 pub use pair::remember;
+pub use send::{Load, Outcome, Platform, Wanted, deliver, together};
 pub use ui::{Choice, Pending, ReceivedText, Snapshot, Transfer, Ui, percent};
 
 /// Errors only ever reach the user as text.
