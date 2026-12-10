@@ -1,37 +1,81 @@
 package io.github.gnottero.allay
 
 import android.Manifest
-import android.app.Activity
 import android.app.StatusBarManager
 import android.content.ComponentName
+import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
-import android.view.WindowInsets
-import android.widget.TextView
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import java.text.DateFormat
+import java.util.Date
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.allay_ffi.AllayException
+import uniffi.allay_ffi.HistoryEntry
+import uniffi.allay_ffi.PairedDevice
+import uniffi.allay_ffi.PhonePairing
 import uniffi.allay_ffi.coreVersion
+import uniffi.allay_ffi.devices
 import uniffi.allay_ffi.deviceFingerprint
+import uniffi.allay_ffi.forgetDevice
+import uniffi.allay_ffi.history
+import uniffi.allay_ffi.renameDevice
 
-/** The first screen: proof that the Rust core runs here. Replaced by #60. */
-class MainActivity : Activity() {
-    override fun onCreate(state: Bundle?) {
-        super.onCreate(state)
-        val text = TextView(this).apply { textSize = 16f; setTextIsSelectable(true) }
-        // Android 17 draws the app under the system bars.
-        text.setOnApplyWindowInsetsListener { view, insets ->
-            val bars = insets.getInsets(WindowInsets.Type.systemBars())
-            view.setPadding(48, bars.top + 48, 48, bars.bottom + 48)
-            insets
+/** The settings screen: pairing, paired devices and history. Opened from the
+ *  app icon and by long-pressing the tile. */
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Android 17 draws under the system bars anyway; do the same everywhere.
+        enableEdgeToEdge()
+        setContent {
+            val dark = isSystemInDarkTheme()
+            MaterialTheme(if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)) {
+                Screen()
+            }
         }
-        text.text = try {
-            "Allay core ${coreVersion()}\n\nThis device's fingerprint:\n" +
-                // Not filesDir: that one goes into cloud backups, and the key of this
-                // device must not be restored on another.
-                deviceFingerprint(noBackupFilesDir.path, Build.MODEL)
-        } catch (error: Exception) {
-            "The Rust core failed: $error"
-        }
-        setContentView(text)
         // Without it the "Allay is on" notification stays hidden. Asks only once.
         requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
         // Android shows nothing if the tile is already there.
@@ -41,3 +85,184 @@ class MainActivity : Activity() {
         ) {}
     }
 }
+
+/** Not filesDir: that one goes into cloud backups, and the key of this device
+ *  must not be restored on another. */
+private val Context.state: String get() = noBackupFilesDir.path
+
+/** What computers will call this phone: the name the user gave it, if any. */
+private val Context.phoneName: String
+    get() = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
+
+private fun Throwable.words(): String = (this as? AllayException.Failed)?.reason ?: toString()
+
+/** A pairing in progress, as the screen shows it. */
+private sealed interface Step {
+    data object Connecting : Step
+    data class Compare(val pairing: PhonePairing, val code: String) : Step
+    data object Finishing : Step
+}
+
+@Composable
+private fun Screen() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var devices by remember { mutableStateOf(emptyList<PairedDevice>()) }
+    var entries by remember { mutableStateOf(emptyList<HistoryEntry>()) }
+    // Shown on the first frame: the smoke test looks for it.
+    var me by remember {
+        mutableStateOf(runCatching { "Allay core ${coreVersion()}" }.getOrElse { "The Rust core failed: ${it.words()}" })
+    }
+    var note by remember { mutableStateOf<String?>(null) }
+    var address by remember { mutableStateOf("") }
+    var step by remember { mutableStateOf<Step?>(null) }
+    var chosen by remember { mutableStateOf<PairedDevice?>(null) }
+
+    fun reload() = scope.launch {
+        try {
+            withContext(Dispatchers.IO) {
+                me = "Allay core ${coreVersion()}\nThis phone: " +
+                    deviceFingerprint(context.state, context.phoneName).take(16)
+                devices = devices(context.state)
+                entries = history(context.state)
+            }
+        } catch (error: Exception) {
+            me = "The Rust core failed: ${error.words()}"
+        }
+    }
+
+    // Runs `work` away from the main thread and shows what went wrong, if anything.
+    fun act(work: suspend () -> String?) = scope.launch {
+        note = try {
+            withContext(Dispatchers.IO) { work() }
+        } catch (error: Exception) {
+            error.words()
+        }
+        reload()
+    }
+
+    fun pair() = scope.launch {
+        step = Step.Connecting
+        step = try {
+            val pairing = withContext(Dispatchers.IO) {
+                PhonePairing.connect(context.state, context.phoneName, address)
+            }
+            Step.Compare(pairing, pairing.code())
+        } catch (error: Exception) {
+            note = error.words()
+            null
+        }
+    }
+
+    fun answer(pairing: PhonePairing, yes: Boolean) = scope.launch {
+        step = Step.Finishing
+        act {
+            try {
+                "Paired with ${pairing.finish(yes)}"
+            } finally {
+                pairing.close()
+            }
+        }.join()
+        step = null
+    }
+
+    // Android 17 lets an app reach the local network only with this permission.
+    val askNetwork = rememberLauncherForActivityResult(RequestPermission()) { granted ->
+        if (granted) pair() else note = "Pairing needs the Nearby devices permission. If Android no longer asks, allow it in the app's settings."
+    }
+
+    DisposableEffect(Unit) {
+        reload()
+        // Leaving the screen hangs up a pairing that is still waiting.
+        onDispose { (step as? Step.Compare)?.pairing?.close() }
+    }
+
+    Scaffold { padding ->
+        LazyColumn(Modifier.padding(padding).padding(horizontal = 16.dp)) {
+            item {
+                Text("Allay", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(vertical = 16.dp))
+                Text(me, style = MaterialTheme.typography.bodySmall)
+                Heading("Pair with a computer")
+                Text("Run allay pair on the computer, then type its address here.")
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        address, { address = it }, Modifier.weight(1f), label = { Text("Address") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    )
+                    if (step == null) {
+                        Button(
+                            onClick = {
+                                val needed = Build.VERSION.SDK_INT >= 37 && context.checkSelfPermission(
+                                    Manifest.permission.ACCESS_LOCAL_NETWORK,
+                                ) != PackageManager.PERMISSION_GRANTED
+                                if (needed) askNetwork.launch(Manifest.permission.ACCESS_LOCAL_NETWORK) else pair()
+                            },
+                            enabled = address.isNotBlank(),
+                        ) { Text("Pair") }
+                    } else {
+                        CircularProgressIndicator()
+                    }
+                }
+                note?.let { Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.primary) }
+                Heading("Paired devices")
+                if (devices.isEmpty()) Text("None yet")
+            }
+            items(devices) { device ->
+                ListItem(
+                    { Text(device.name) },
+                    Modifier.clickable { chosen = device },
+                    supportingContent = { Text(device.fingerprint.take(16)) },
+                )
+            }
+            item {
+                Heading("History")
+                if (entries.isEmpty()) Text("Nothing sent or received yet")
+            }
+            items(entries) { entry ->
+                val time = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                    .format(Date(entry.time.toLong() * 1000))
+                ListItem({ Text(entry.line) }, overlineContent = { Text(time) })
+            }
+        }
+    }
+
+    (step as? Step.Compare)?.let { (pairing, code) ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(code, style = MaterialTheme.typography.displaySmall) },
+            text = { Text("Does the computer show the same code?") },
+            confirmButton = { TextButton({ answer(pairing, true) }) { Text("Yes, pair") } },
+            dismissButton = { TextButton({ answer(pairing, false) }) { Text("No") } },
+        )
+    }
+
+    chosen?.let { device ->
+        var name by remember(device) { mutableStateOf(device.name) }
+        AlertDialog(
+            onDismissRequest = { chosen = null },
+            title = { Text(device.name) },
+            text = {
+                Column {
+                    OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
+                    TextButton({
+                        chosen = null
+                        act { forgetDevice(context.state, device.fingerprint); "Removed ${device.name}" }
+                    }) { Text("Remove this device") }
+                }
+            },
+            confirmButton = {
+                TextButton({
+                    chosen = null
+                    act { "Renamed to ${renameDevice(context.state, device.fingerprint, name)}" }
+                }) { Text("Rename") }
+            },
+            dismissButton = { TextButton({ chosen = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun Heading(text: String) = Text(
+    text, Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 8.dp),
+    style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+)
