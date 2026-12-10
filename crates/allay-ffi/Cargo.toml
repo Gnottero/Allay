@@ -29,9 +29,12 @@ name = "uniffi-bindgen"
 required-features = ["bindgen"]
 
 [dependencies]
+allay-core = { path = "../allay-core" }
 allay-service = { path = "../allay-service" }
+tokio = { version = "1", features = ["rt"] }
 # MPL-2.0, see docs/decisions/0011-uniffi.md.
 uniffi = "0.33"
 
 [dev-dependencies]
+allay-net = { path = "../allay-net" }
 tempfile = "3"
