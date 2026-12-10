@@ -133,9 +133,9 @@ pub fn listen(listener: Listener) -> mpsc::Receiver<Arrival> {
     receiver
 }
 
-/// Whether the other side just left before asking for anything. A sender trying
-/// several addresses at once does, and so does `allay doctor`.
-fn hung_up(error: &std::io::Error) -> bool {
+/// Whether the other side just left. Before asking for anything, a sender
+/// trying several addresses at once does, and so does `allay doctor`.
+pub(crate) fn hung_up(error: &std::io::Error) -> bool {
     matches!(
         error.kind(),
         ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset

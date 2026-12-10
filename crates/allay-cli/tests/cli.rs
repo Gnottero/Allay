@@ -650,7 +650,13 @@ fn notifications_follow_answers_given_elsewhere() {
     sending.wait().unwrap();
     assert!(receiver.run(&["accept", "1"]).status.success());
     assert_eq!(desktop.closed(), asked.id);
-    assert_eq!(desktop.shown().summary, "Transfer failed");
+    let failed = desktop.shown();
+    assert_eq!(failed.summary, "Transfer failed");
+    assert!(
+        failed.body.ends_with(" lost the connection."),
+        "{}",
+        failed.body
+    );
 
     // Stopping the service takes away what still asks.
     let mut sending = offer(&guest, &service, &pin, &folder);
