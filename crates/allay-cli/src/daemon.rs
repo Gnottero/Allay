@@ -34,8 +34,8 @@ impl Ui for Desktop {
     fn withdraw(&self, request: u32) {
         self.notifications.withdraw(request);
     }
-    fn text(&self, text: u32, body: String, link: bool) {
-        self.notifications.text(text, body, link);
+    fn text(&self, text: u32, body: String, link: Option<String>) {
+        self.notifications.text(text, body, link.is_some());
     }
     fn forget(&self, text: u32) {
         self.notifications.forget(text);

@@ -93,8 +93,8 @@ pub trait Ui {
     fn ask(&self, request: u32, body: String, open_for: Duration);
     /// Takes back a question that was answered or timed out.
     fn withdraw(&self, request: u32);
-    /// Announces received text, with Copy and, for a link, Open.
-    fn text(&self, text: u32, body: String, link: bool);
+    /// Announces received text, with Copy and, if it is a web link, Open.
+    fn text(&self, text: u32, body: String, link: Option<String>);
     /// Takes back the announcement of a text that is no longer kept.
     fn forget(&self, text: u32);
     /// Tells the user something. The summary is fixed text, never a peer's.
