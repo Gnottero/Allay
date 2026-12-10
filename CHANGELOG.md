@@ -5,6 +5,11 @@ project follows [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+- Android: a Quick Settings tile turns Allay on and off, like Bluetooth. On
+  stays on after a reboot, from the first unlock, and while on a silent
+  notification shows it. Receiving comes in a later version.
+
 ## [0.1.0] - 2026-12-09
 
 The first version: Linux to Linux.

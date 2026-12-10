@@ -1,6 +1,10 @@
 package io.github.gnottero.allay
 
+import android.Manifest
 import android.app.Activity
+import android.app.StatusBarManager
+import android.content.ComponentName
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowInsets
@@ -28,5 +32,12 @@ class MainActivity : Activity() {
             "The Rust core failed: $error"
         }
         setContentView(text)
+        // Without it the "Allay is on" notification stays hidden. Asks only once.
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
+        // Android shows nothing if the tile is already there.
+        getSystemService(StatusBarManager::class.java).requestAddTileService(
+            ComponentName(this, Toggle::class.java), "Allay", Icon.createWithResource(this, R.drawable.mark),
+            mainExecutor,
+        ) {}
     }
 }
