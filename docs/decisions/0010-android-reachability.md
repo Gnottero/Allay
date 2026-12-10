@@ -55,11 +55,13 @@ aggressive power manager, plus an Android 17 emulator.
   a refused permission without killing the service.
 - The staging journal and its lock live in the app's private storage, because
   `flock` does not work in Download (#61).
+  *Changed in #61:* the journal stays in the staging folder. Where `flock` is
+  not supported, the lock is held inside the process instead: on the phone only
+  the app writes there. This needs no second folder.
 
 ## Consequences
 Reachability depends on a vendor setting the app cannot change for the user.
-`staging.rs` as written never resumes and never cleans on Android until #61
-moves its journal.
+Before #61, `staging.rs` never resumed and never cleaned up on Android.
 
 Not tested: a whole night in deep Doze (it needs a phone that enters it on its
 own), whether the vendor setting is enough without the battery exemption,
