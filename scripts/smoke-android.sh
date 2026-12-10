@@ -84,7 +84,9 @@ running() {
 expect() { # $1 on or off, $2 what happened
     if [ "$1" = on ]; then want=2; running || { echo "FAIL: not running after $2"; exit 1; }
     else want=1; ! running || { echo "FAIL: still running after $2"; exit 1; }; fi
-    [ "$(tile)" = "$want" ] || { echo "FAIL: the tile does not show $1 after $2"; exit 1; }
+    # After a force-stop the tile first has to start in a new process.
+    for _ in 1 2 3; do [ "$(tile)" = "$want" ] && return; done
+    echo "FAIL: the tile does not show $1 after $2"; exit 1
 }
 
 tap_tile; expect on "a tap"
