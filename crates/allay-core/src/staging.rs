@@ -12,6 +12,7 @@ use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -57,6 +58,42 @@ pub(crate) struct Staging {
     root: PathBuf,
     journal: Option<File>,
     keep: bool,
+}
+
+/// Folders in use by this process where `flock` does not work, as in Android's
+/// shared storage. Only the app writes there, so this process is enough to ask.
+static HELD: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn held() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
+    HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Takes `root` for this process. False if it is already taken.
+fn hold(root: &Path) -> bool {
+    let mut held = held();
+    let free = !held.iter().any(|other| other == root);
+    if free {
+        held.push(root.to_owned());
+    }
+    free
+}
+
+/// Locks `journal`, the one in `root`. False if another holds it.
+fn lock(journal: &File, root: &Path) -> bool {
+    match flock(journal, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => true,
+        Err(Errno::NOSYS | Errno::OPNOTSUPP) => hold(root),
+        Err(_) => false,
+    }
+}
+
+/// Whether the folder with `journal` is in use, here or in another process.
+fn in_use(journal: &File, root: &Path) -> bool {
+    match flock(journal, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => false,
+        Err(Errno::NOSYS | Errno::OPNOTSUPP) => held().iter().any(|other| other == root),
+        Err(_) => true,
+    }
 }
 
 fn private_dir(path: &Path) -> io::Result<()> {
@@ -109,7 +146,7 @@ impl Staging {
             .append(true)
             .create(true)
             .open(root.join("journal"))?;
-        if flock(&journal, FlockOperation::NonBlockingLockExclusive).is_err() {
+        if !lock(&journal, &root) {
             return Ok((Self::fresh(dest)?, Kept::default()));
         }
         let mut staging = Self {
@@ -224,6 +261,7 @@ impl Drop for Staging {
         if !self.keep {
             let _ = fs::remove_dir_all(&self.root);
         }
+        held().retain(|other| *other != self.root);
     }
 }
 
@@ -268,7 +306,7 @@ pub fn remove_stale_partials(dest: &Path, age: Duration) -> io::Result<()> {
         };
         let in_use = journal
             .as_ref()
-            .is_ok_and(|j| flock(j, FlockOperation::NonBlockingLockExclusive).is_err());
+            .is_ok_and(|journal| in_use(journal, &entry.path()));
         if !in_use && touched.elapsed().is_ok_and(|elapsed| elapsed > age) {
             fs::remove_dir_all(entry.path())?;
         }
@@ -327,5 +365,15 @@ mod tests {
         assert_eq!(numbered("v1.2", 1, true), "v1.2 (1)");
         let long = "é".repeat(127);
         assert!(numbered(&long, 1, false).len() <= MAX_NAME_LEN);
+    }
+
+    #[test]
+    fn holds_a_folder_once_without_flock() {
+        let root = Path::new("/nowhere/.allay-partial-test");
+        assert!(hold(root));
+        assert!(!hold(root));
+        held().retain(|other| other != root);
+        assert!(hold(root));
+        held().retain(|other| other != root);
     }
 }
