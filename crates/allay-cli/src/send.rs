@@ -19,9 +19,11 @@ use tokio_rustls::client::TlsStream;
 
 use crate::args::Content;
 use crate::history::{self, Peer};
-use crate::local::{Local, enabled};
-use crate::progress::{Meter, count, size};
-use crate::{Failure, args, discover, intake, progress_report};
+use crate::local::{self, Local, enabled};
+use crate::{Failure, args, discover, progress_report};
+use allay_service as intake;
+use allay_service::Meter;
+use allay_service::{count, size};
 
 /// How long a send picked in a launcher may take before it is announced.
 const QUICK: Duration = Duration::from_secs(2);
@@ -30,7 +32,7 @@ pub async fn run(options: args::Send) -> Result<(), Failure> {
     if options.to.is_empty() {
         return picked(&options.content).await;
     }
-    let local = Local::open()?;
+    let local = local::open()?;
     let outcome = deliver(&local, &options.to, options.fingerprint, &options.content).await?;
     outcome.failure()
 }
@@ -52,7 +54,7 @@ async fn picked(content: &Content) -> Result<(), Failure> {
 }
 
 async fn choose_and_deliver(desktop: &Notifications, content: &Content) -> Result<(), Failure> {
-    let local = Local::open()?;
+    let local = local::open()?;
     let devices = local.store.devices()?;
     if devices.is_empty() {
         return Err("no paired devices. Pair one with `allay pair`".into());

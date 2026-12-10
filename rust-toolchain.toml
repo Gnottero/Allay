@@ -2,3 +2,5 @@
 channel = "1.100.1"
 components = ["rustfmt", "clippy"]
 profile = "minimal"
+# For the Android app (crates/allay-ffi).
+targets = ["aarch64-linux-android", "x86_64-linux-android"]

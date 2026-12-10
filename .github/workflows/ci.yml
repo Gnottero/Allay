@@ -41,3 +41,48 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2
+
+  android:
+    name: android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Also installs the Android target named in rust-toolchain.toml.
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Install the NDK and the Android platform
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          printf 'y\n%.0s' $(seq 20) | "$sdkmanager" --licenses > /dev/null
+          "$sdkmanager" --install "ndk;30.0.16248370" "platforms;android-37.0"
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked --version 4.1.2
+      - name: Build the core for the phone and check its size
+        run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370" ./scripts/check-ffi-size.sh
+      - name: Build the APK
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+          ./scripts/build-android.sh
+      - name: APK size
+        run: ./scripts/check-apk-size.sh
+      # The APK above is only built. This one starts it on an Android 17 emulator,
+      # which catches crashes on start that no build step sees.
+      - name: Build the APK for the emulator too
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+          ALLAY_EMULATOR=1 ./scripts/build-android.sh
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Start the app on the emulator
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: "37.0"
+          target: default
+          arch: x86_64
+          script: ./scripts/smoke-android.sh

@@ -7,10 +7,9 @@ mod devices;
 mod discover;
 mod doctor;
 mod history;
-mod intake;
 mod local;
 mod pair;
-mod progress;
+
 mod progress_report;
 mod prompt;
 mod receive;

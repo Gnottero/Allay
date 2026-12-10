@@ -9,20 +9,20 @@ use tokio_rustls::server::TlsStream;
 
 use crate::control::Client;
 use crate::history::{self, Peer};
-use crate::intake::{
+use crate::local::{self, Local};
+use crate::prompt::confirm;
+use crate::{Failure, args, discover};
+use allay_service::Meter;
+use allay_service::{
     Arrival, KEEP_PARTIAL, VISIBLE_FOR, Waiting, advertise, announcement, describe, listed, listen,
     stored_names, stranger,
 };
-use crate::local::Local;
-use crate::progress::Meter;
-use crate::prompt::confirm;
-use crate::{Failure, args};
 
 pub async fn run(options: args::Receive) -> Result<(), Failure> {
     if !options.dir.is_dir() {
         return Err(format!("{} is not a folder", options.dir.display()).into());
     }
-    let local = Local::open()?;
+    let local = local::open()?;
     if let Err(error) = remove_stale_partials(&options.dir, KEEP_PARTIAL) {
         eprintln!("cannot clear old partial files: {error}");
     }
@@ -51,7 +51,9 @@ pub async fn run(options: args::Receive) -> Result<(), Failure> {
     }
 
     let mut visible = options.visible || options.yes;
-    let advertisement = advertise(&local, port, visible);
+    let advertisement = discover::enabled()
+        .then(|| advertise(&local, port, visible))
+        .flatten();
     let until = Instant::now() + VISIBLE_FOR;
     let mut arrivals = listen(listener);
 

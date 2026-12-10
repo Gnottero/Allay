@@ -1,0 +1,37 @@
+[package]
+name = "allay-ffi"
+description = "Allay for Android: the Rust core, seen from Kotlin through UniFFI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Not the workspace's lints: UniFFI generates `unsafe` code, which the
+# workspace forbids. This is the one crate allowed to hold it (CONTRIBUTING.md).
+[lints.rust]
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+# Turns the built library into Kotlin: scripts/build-android.sh. Off by default,
+# so that the library itself does not carry the generator.
+[features]
+bindgen = ["uniffi/cli"]
+
+[[bin]]
+name = "uniffi-bindgen"
+required-features = ["bindgen"]
+
+[dependencies]
+allay-service = { path = "../allay-service" }
+# MPL-2.0, see docs/decisions/0011-uniffi.md.
+uniffi = "0.33"
+
+[dev-dependencies]
+tempfile = "3"

@@ -13,75 +13,13 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
-use crate::Choice;
 use crate::ring::ring;
+use crate::{Choice, Pending, ReceivedText, Snapshot, Transfer, percent};
 
 /// Characters of a menu entry that are shown.
 const MAX_LABEL: usize = 70;
 /// Choices that may wait to be taken; more are dropped.
 const QUEUE: usize = 16;
-
-/// What the tray shows.
-#[derive(Debug, Clone, Default)]
-pub struct Snapshot {
-    /// Where files are stored.
-    pub folder: String,
-    /// Until when unpaired devices may ask.
-    pub visible_until: Option<Instant>,
-    /// What waits for an answer.
-    pub waiting: Vec<Pending>,
-    /// Received text still at hand, the newest first.
-    pub texts: Vec<ReceivedText>,
-    /// Files on their way.
-    pub transfers: Vec<Transfer>,
-}
-
-/// Files being sent or received.
-#[derive(Debug, Clone)]
-pub struct Transfer {
-    /// Whether they are coming here.
-    pub incoming: bool,
-    /// The other device.
-    pub peer: String,
-    /// Bytes moved so far.
-    pub bytes: u64,
-    /// Bytes in all.
-    pub total: u64,
-}
-
-impl Transfer {
-    /// How far it has got, from 0 to 100.
-    pub fn percent(&self) -> u8 {
-        percent(self.bytes, self.total)
-    }
-}
-
-fn percent(bytes: u64, total: u64) -> u8 {
-    let done = u128::from(bytes) * 100;
-    done.checked_div(u128::from(total)).unwrap_or(0).min(100) as u8
-}
-
-/// Received text that can be copied.
-#[derive(Debug, Clone)]
-pub struct ReceivedText {
-    /// The number it is chosen by.
-    pub text: u32,
-    /// Who sent it and how it begins.
-    pub title: String,
-    /// Whether it is a web link, which can be opened.
-    pub link: bool,
-}
-
-/// A request waiting for an answer.
-#[derive(Debug, Clone)]
-pub struct Pending {
-    /// The number it is answered with.
-    pub request: u32,
-    /// Who asks for what, in a few words.
-    pub title: String,
-    /// More to read before deciding.
-    pub details: Vec<String>,
-}
 
 /// The icon, updated without ever making the caller wait. Without a session bus
 /// there is none; without a panel it appears when one starts.

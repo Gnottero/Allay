@@ -1,7 +1,32 @@
+//! Words for sizes and counts, and a line of progress.
+
 use std::io::{IsTerminal, Write};
 use std::time::{Duration, Instant};
 
 use allay_core::Progress;
+
+/// `1 file`, `2 files`.
+pub fn count(number: u64, noun: &str) -> String {
+    let plural = if number == 1 { "" } else { "s" };
+    format!("{number} {noun}{plural}")
+}
+
+/// Formats a size with decimal units.
+pub fn size(bytes: u64) -> String {
+    if bytes < 1000 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64 / 1000.0;
+    let mut unit = "kB";
+    for next in ["MB", "GB", "TB"] {
+        if value < 999.95 {
+            break;
+        }
+        value /= 1000.0;
+        unit = next;
+    }
+    format!("{value:.1} {unit}")
+}
 
 /// A single progress line on stderr, redrawn a few times a second.
 pub struct Meter {
@@ -12,7 +37,14 @@ pub struct Meter {
     had: Option<u64>,
 }
 
+impl Default for Meter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Meter {
+    /// Draws on the terminal, if stderr is one.
     pub fn new() -> Self {
         Self {
             started: Instant::now(),
@@ -30,6 +62,7 @@ impl Meter {
         }
     }
 
+    /// Takes note of progress, and draws it if due.
     pub fn update(&mut self, progress: Progress) {
         // The first report comes before anything is moved.
         self.had.get_or_insert(progress.bytes);
@@ -77,29 +110,6 @@ impl Meter {
         let moved = bytes.saturating_sub(self.had.unwrap_or(0));
         (moved as f64 / self.started.elapsed().as_secs_f64().max(0.001)) as u64
     }
-}
-
-/// `1 file`, `2 files`.
-pub fn count(number: u64, noun: &str) -> String {
-    let plural = if number == 1 { "" } else { "s" };
-    format!("{number} {noun}{plural}")
-}
-
-/// Formats a size with decimal units.
-pub fn size(bytes: u64) -> String {
-    if bytes < 1000 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64 / 1000.0;
-    let mut unit = "kB";
-    for next in ["MB", "GB", "TB"] {
-        if value < 999.95 {
-            break;
-        }
-        value /= 1000.0;
-        unit = next;
-    }
-    format!("{value:.1} {unit}")
 }
 
 #[cfg(test)]

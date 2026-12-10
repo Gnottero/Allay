@@ -9,7 +9,7 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout_at};
 
 use crate::Failure;
-use crate::local::Local;
+use crate::local;
 
 /// How long to listen for announcements.
 pub const LOOK_FOR: Duration = Duration::from_secs(3);
@@ -49,7 +49,7 @@ pub async fn look_for(wanted: Vec<(Device, mpsc::Sender<String>)>) {
 
 /// Lists paired and visible devices announcing themselves.
 pub async fn nearby() -> Result<(), Failure> {
-    let devices = Local::open()?.store.devices()?;
+    let devices = local::open()?.store.devices()?;
     let browser = Browser::start()?;
     let until = Instant::now() + LOOK_FOR;
     let mut seen = BTreeMap::new();

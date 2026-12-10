@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::control::{Client, Reply, Request, Status};
-use crate::local::{Local, state_dir};
+use crate::local::{self, state_dir};
 use crate::send::together;
 use crate::{Failure, discover};
 
@@ -327,7 +327,7 @@ async fn network(report: &mut Report, port: u16, service: &Environment) -> Resul
     }
     // Nothing is created by looking.
     let set_up = state_dir()?.join("identity-key").is_file();
-    let local = set_up.then(Local::open).transpose()?;
+    let local = set_up.then(local::open).transpose()?;
     let devices = match &local {
         Some(local) => local.store.devices()?,
         None => Vec::new(),

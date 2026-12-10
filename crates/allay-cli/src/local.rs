@@ -1,36 +1,18 @@
 //! This device: where it keeps its state, its key and its name.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
-use allay_core::Store;
-use allay_net::Identity;
+pub use allay_service::Local;
 
 use crate::Failure;
 
-pub struct Local {
-    pub store: Store,
-    pub identity: Arc<Identity>,
-    pub name: String,
-}
-
-impl Local {
-    pub fn open() -> Result<Self, Failure> {
-        let dir = state_dir()?;
-        let store = Store::open(&dir)
-            .map_err(|e| format!("cannot use the folder {}: {e}", dir.display()))?;
-        let key = store.secret("identity-key", Identity::generate_key)?;
-        let identity = Arc::new(Identity::from_key(key)?);
-        let name = rustix::system::uname()
-            .nodename()
-            .to_string_lossy()
-            .into_owned();
-        Ok(Self {
-            store,
-            identity,
-            name,
-        })
-    }
+pub fn open() -> Result<Local, Failure> {
+    let dir = state_dir()?;
+    let name = rustix::system::uname()
+        .nodename()
+        .to_string_lossy()
+        .into_owned();
+    Local::open(&dir, name)
 }
 
 /// Whether a part of the desktop integration is wanted: it is unless its

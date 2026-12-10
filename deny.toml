@@ -16,6 +16,8 @@ allow = [
     "BlueOak-1.0.0", # minicbor: permissive, with a patent grant
     "Unicode-3.0",   # unicode-ident: build time only
     "Unlicense",     # ksni: public domain
+    "Apache-2.0 WITH LLVM-exception", # target-lexicon, build time only (uniffi bindgen)
+    "MPL-2.0",       # uniffi, used unmodified: see docs/decisions/0011-uniffi.md
 ]
 
 [licenses.private]

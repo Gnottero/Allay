@@ -14,9 +14,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::time::sleep;
 use tokio_rustls::server::TlsStream;
 
-use crate::discover;
+use crate::format::{count, size};
 use crate::local::Local;
-use crate::progress::{count, size};
 
 /// How long `--visible` lets unpaired devices make offers.
 pub const VISIBLE_FOR: Duration = Duration::from_secs(10 * 60);
@@ -29,15 +28,21 @@ const MAX_PER_ADDRESS: u8 = 3;
 
 /// A request waiting its turn.
 pub struct Waiting {
+    /// Where it came from.
     pub address: SocketAddr,
+    /// The key it proved.
     pub peer: Fingerprint,
+    /// What it asks for.
     pub request: Request<TlsStream<TcpStream>>,
     /// Frees a place for another connection when dropped.
     pub _place: OwnedSemaphorePermit,
 }
 
+/// What came in.
 pub enum Arrival {
+    /// A request to send files or text.
     Offer(Box<Waiting>),
+    /// A device that wants to pair.
     Pairing(SocketAddr, Box<Connection<TlsStream<TcpStream>>>),
 }
 
@@ -137,17 +142,16 @@ fn hung_up(error: &std::io::Error) -> bool {
     )
 }
 
+/// What to announce on the network: the paired devices, and us if `visible`.
 pub fn announcement(local: &Local, visible: bool) -> std::io::Result<Vec<(String, String)>> {
     let devices = local.store.devices()?;
     let shown = visible.then(|| (local.name.as_str(), local.identity.fingerprint()));
     beacon(&devices, shown)
 }
 
-/// Receiving works without discovery, so a failure is only reported.
+/// Receiving works without discovery, so a failure is only reported. Whether
+/// to advertise at all is for the caller to say.
 pub fn advertise(local: &Local, port: u16, visible: bool) -> Option<Advertisement> {
-    if !discover::enabled() {
-        return None;
-    }
     announcement(local, visible)
         .and_then(|properties| Advertisement::start(port, &properties))
         .inspect_err(|error| eprintln!("not discoverable: {error}"))
@@ -163,6 +167,7 @@ pub fn stranger(claimed: &str, address: SocketAddr, peer: Fingerprint) -> String
     )
 }
 
+/// An offer in words.
 pub fn describe(offer: &Offer) -> String {
     format!(
         "{} and {}, {}: {}",
