@@ -9,8 +9,10 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
-        // The phone is arm64; the Rust library is built for that alone.
-        ndk { abiFilters += "arm64-v8a" }
+        // The phone is arm64; the Rust library is built for that alone. The
+        // emulator check passes -Pabis=arm64-v8a,x86_64 to run on a PC.
+        val abis = providers.gradleProperty("abis").getOrElse("arm64-v8a")
+        ndk { abiFilters += abis.split(",") }
     }
     buildTypes {
         release {
