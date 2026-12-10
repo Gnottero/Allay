@@ -25,6 +25,9 @@ project follows [Semantic Versioning](https://semver.org).
 ### Changed
 - A device name that differs from another only by characters that reorder
   text is treated as the same name, so it gets a number added.
+- When a sender's connection is cut, "Transfer failed" says so in plain
+  words, and tells whether sending again continues, instead of showing the
+  TLS library's error.
 
 ## [0.1.0] - 2026-12-09
 

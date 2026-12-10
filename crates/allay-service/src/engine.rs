@@ -362,8 +362,18 @@ impl<U: Ui + 'static> Engine<U> {
                     };
                     let why = Some(error.to_string());
                     crate::record(&self.local, Direction::Received, &source, content, why);
-                    self.ui
-                        .tell("Transfer failed", format!("From {from}: {error}"));
+                    let body = match error {
+                        allay_core::Error::Io(cut) if crate::intake::hung_up(cut) => match name {
+                            // Only a paired sender's transfer is kept.
+                            Some(_) => format!(
+                                "{from} lost the connection. What arrived is kept: \
+                                 sending again continues."
+                            ),
+                            None => format!("{from} lost the connection."),
+                        },
+                        other => format!("From {from}: {other}"),
+                    };
+                    self.ui.tell("Transfer failed", body);
                 })?;
                 let names = crate::stored_names(&paths);
                 let content = Content::Files {
