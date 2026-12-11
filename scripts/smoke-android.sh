@@ -96,6 +96,12 @@ tap_tile; expect on "a third tap"
 adb shell am force-stop "$app"
 expect off "a force-stop"
 tap_tile; expect on "a tap after the force-stop"
+# Opening the app turns Allay back on when the saved choice says on (#77).
+adb shell am force-stop "$app"
+adb shell am start -W -n "$app/.MainActivity" > /dev/null
+sleep 3
+adb shell input keyevent HOME
+expect on "opening the app after a force-stop"
 # An update keeps Allay on.
 adb install -r -g "$apk" > /dev/null
 sleep 5
