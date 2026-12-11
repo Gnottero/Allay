@@ -1,10 +1,11 @@
 //! What the Android app can call. Kept small: the app asks the core for what it
 //! needs and the core never calls back into platform code from here.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use allay_core::displayable;
+use allay_core::{displayable, recognise};
 use allay_service::{Local, Started, history_line};
 use tokio::runtime::Runtime;
 
@@ -113,6 +114,54 @@ pub fn forget_device(dir: String, fingerprint: String) -> Result<(), AllayError>
     }
 }
 
+/// A device announcing itself on the network, as the phone sees it.
+#[derive(uniffi::Record, Debug, PartialEq, Eq)]
+pub struct Seen {
+    /// Its name: the stored one if paired, else the one it claims, safe to show.
+    pub name: String,
+    /// Its fingerprint: the stored one if paired, else the one it claims.
+    pub fingerprint: String,
+    /// Whether it is paired. Only then is the announcement proof of who it is;
+    /// anything on the network can claim a name and a fingerprint.
+    pub paired: bool,
+}
+
+/// Who made the `_allay._tcp` announcement with these TXT entries, or `None`
+/// if it is neither paired nor visible, or is this phone.
+#[uniffi::export]
+pub fn seen(dir: String, entries: HashMap<String, String>) -> Result<Option<Seen>, AllayError> {
+    let local = open(&dir, String::new())?;
+    let devices = local.store.devices().map_err(failed)?;
+    if let Some(device) = recognise(&devices, |key| entries.get(key).cloned()) {
+        return Ok(Some(Seen {
+            name: displayable(&device.name),
+            fingerprint: device.fingerprint().to_string(),
+            paired: true,
+        }));
+    }
+    let (Some(name), Some(print)) = (entries.get("name"), entries.get("fp")) else {
+        return Ok(None);
+    };
+    let fingerprint: String = print
+        .chars()
+        .filter(char::is_ascii_hexdigit)
+        .take(64)
+        .collect();
+    if fingerprint == local.identity.fingerprint().to_string() {
+        return Ok(None);
+    }
+    let name = displayable(name)
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect();
+    Ok(Some(Seen {
+        name,
+        fingerprint,
+        paired: false,
+    }))
+}
+
 /// One thing sent or received.
 #[derive(uniffi::Record, Debug, PartialEq, Eq)]
 pub struct HistoryEntry {
@@ -194,6 +243,7 @@ impl PhonePairing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use allay_core::beacon;
 
     #[test]
     fn the_fingerprint_is_made_once_and_kept() {
@@ -249,6 +299,65 @@ mod tests {
         forget_device(path.clone(), desk.clone()).unwrap();
         assert!(forget_device(path.clone(), desk).is_err());
         assert_eq!(names(), ["desk-2"]);
+    }
+
+    #[test]
+    fn tells_paired_and_visible_devices_from_others() {
+        let (phone, computer) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let phone = phone.path().to_str().unwrap().to_owned();
+        let pc = open(computer.path().to_str().unwrap(), String::new()).unwrap();
+        let laptop = allay_core::Device {
+            name: "laptop".into(),
+            key_hash: [1; 32],
+            their_key: [7; 32],
+            our_key: [8; 32],
+            addresses: None,
+            manual: None,
+        };
+        open(&phone, String::new())
+            .unwrap()
+            .store
+            .remember(laptop)
+            .unwrap();
+        // The laptop's view of the same pairing: its key for us is our key for it.
+        let phone_there = allay_core::Device {
+            name: "phone".into(),
+            key_hash: [2; 32],
+            their_key: [8; 32],
+            our_key: [7; 32],
+            addresses: None,
+            manual: None,
+        };
+        let entries = |visible: bool| -> HashMap<String, String> {
+            let print = pc.identity.fingerprint();
+            let shown = visible.then_some(("desk\u{202e}", print));
+            beacon(std::slice::from_ref(&phone_there), shown)
+                .unwrap()
+                .into_iter()
+                .collect()
+        };
+        let paired = seen(phone.clone(), entries(false)).unwrap().unwrap();
+        assert_eq!((paired.name.as_str(), paired.paired), ("laptop", true));
+        assert_eq!(paired.fingerprint, "01".repeat(32));
+
+        // Not paired with us: only a visible device shows, under the name it claims.
+        let stranger = |visible: bool| {
+            let mut entries: HashMap<String, String> = entries(visible);
+            entries.insert("t0".into(), "0".repeat(16));
+            seen(phone.clone(), entries).unwrap()
+        };
+        assert_eq!(stranger(false), None);
+        let visible = stranger(true).unwrap();
+        assert_eq!((visible.name.as_str(), visible.paired), ("desk", false));
+        assert_eq!(visible.fingerprint, pc.identity.fingerprint().to_string());
+
+        // The phone's own announcement, while it is visible.
+        let me = open(&phone, String::new()).unwrap().identity.fingerprint();
+        let mine = beacon(&[], Some(("phone", me)))
+            .unwrap()
+            .into_iter()
+            .collect();
+        assert_eq!(seen(phone.clone(), mine), Ok(None));
     }
 
     #[test]

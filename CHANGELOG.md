@@ -21,6 +21,11 @@ project follows [Semantic Versioning](https://semver.org).
   Open.
 - Android: pairing can also be started from the computer: tap "Wait for a
   computer" on the phone, then run `allay pair ADDRESS` on the computer.
+- Android: while on, the phone announces itself on the local network, so
+  `allay nearby` and `allay send` by name find it. Only paired devices can
+  tell it is this phone, unless it is visible. The settings screen marks
+  paired devices that are nearby and lists visible ones, looking only while
+  it is shown.
 
 ### Changed
 - A device name that differs from another only by characters that reorder

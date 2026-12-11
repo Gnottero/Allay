@@ -105,6 +105,9 @@ pub trait Ui {
     fn copy(&self, text: String) -> impl Future<Output = Result<(), String>>;
     /// Opens the web link.
     fn open(&self, link: String) -> impl Future<Output = Result<(), String>>;
+    /// The announcement changed: what to announce on the network now. For
+    /// platforms that announce through the system, such as Android.
+    fn announced(&self, _properties: &[(String, String)]) {}
     /// Whether what the service prints is kept in a log, where the words of a
     /// message do not belong.
     fn logs_output(&self) -> bool {

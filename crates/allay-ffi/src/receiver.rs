@@ -1,5 +1,6 @@
 //! The receiving service, running on its own thread while Allay is on.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc as sync;
@@ -46,6 +47,9 @@ pub trait Screen: Send {
     fn pair_ended(&self, name: Option<String>, error: Option<String>);
     /// The service stopped on its own, and why.
     fn stopped(&self, reason: String);
+    /// What to announce on the network, now and after each change: the TXT
+    /// entries of the `_allay._tcp` service.
+    fn announce(&self, properties: HashMap<String, String>);
 }
 
 /// What the service is doing.
@@ -73,6 +77,8 @@ enum Order {
     Pair,
     /// Yes or no to the code; no also cancels a pairing that waits.
     Say(bool),
+    /// The paired devices changed outside the service.
+    Reload,
     Stop,
 }
 
@@ -142,6 +148,12 @@ impl Receiver {
         self.send(Order::Say(yes));
     }
 
+    /// Announces the paired devices again, after pairing or removing one
+    /// outside the service.
+    pub fn reload(&self) {
+        self.send(Order::Reload);
+    }
+
     /// Stops listening and returns once the port is free. What was being
     /// received from a paired device is kept, to be resumed.
     pub fn stop(&self) {
@@ -186,6 +198,7 @@ fn run(
         };
         let _ = started.send(Ok(()));
         let engine = Rc::new(Engine::new(local, downloads, port, None, Phone { screen }));
+        engine.announce();
         if let Err(error) = serve(&engine, listener, &mut inbox).await {
             engine.ui().screen.stopped(error.to_string());
         }
@@ -226,6 +239,9 @@ impl Ui for Phone {
     }
     fn tell(&self, summary: &'static str, body: String) {
         self.screen.tell(summary.to_owned(), clean(&body));
+    }
+    fn announced(&self, properties: &[(String, String)]) {
+        self.screen.announce(properties.iter().cloned().collect());
     }
     fn show(&self, snapshot: Snapshot) {
         let visible_for = snapshot
@@ -317,6 +333,7 @@ async fn serve(
                         let _ = say.send(yes);
                     }
                 }
+                Order::Reload => engine.announce(),
                 Order::Stop => return Ok(()),
             },
             // The first tick is at once.
@@ -367,6 +384,7 @@ mod tests {
         fn stopped(&self, reason: String) {
             self.say(format!("stopped {reason}"));
         }
+        fn announce(&self, _: HashMap<String, String>) {}
     }
 
     fn path(dir: &tempfile::TempDir) -> String {

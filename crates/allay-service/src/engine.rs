@@ -203,11 +203,14 @@ impl<U: Ui + 'static> Engine<U> {
 
     /// Announces the current devices and visibility.
     pub fn announce(&self) {
-        let Some(advertisement) = &self.advertisement else {
-            return;
-        };
-        let updated = crate::announcement(&self.local, self.visible().is_some())
-            .and_then(|properties| advertisement.update(&properties));
+        let updated =
+            crate::announcement(&self.local, self.visible().is_some()).and_then(|properties| {
+                self.ui.announced(&properties);
+                match &self.advertisement {
+                    Some(advertisement) => advertisement.update(&properties),
+                    None => Ok(()),
+                }
+            });
         if let Err(error) = updated {
             eprintln!("cannot update the announcement: {error}");
         }
