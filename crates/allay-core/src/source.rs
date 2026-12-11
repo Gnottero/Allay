@@ -53,12 +53,25 @@ pub struct Manifest {
 /// A symbolic link named directly is followed. Links found inside folders are
 /// skipped, as are special files and names the protocol cannot carry.
 pub fn scan(sources: &[PathBuf]) -> Result<Manifest, Error> {
+    let named = sources
+        .iter()
+        .map(|source| {
+            let context = |e| Error::Source(format!("{}: {e}", source.display()));
+            Ok((source.clone(), root_name(source).map_err(context)?))
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    scan_named(&named)
+}
+
+/// Like [`scan`], but each source is sent under the name given with it rather
+/// than its own: an Android app reads shared files through `/proc/self/fd/N`.
+pub fn scan_named(sources: &[(PathBuf, String)]) -> Result<Manifest, Error> {
     let mut manifest = Manifest::default();
     let mut roots = HashSet::new();
 
-    for source in sources {
+    for (source, name) in sources {
         let context = |e| Error::Source(format!("{}: {e}", source.display()));
-        let name = root_name(source).map_err(context)?;
+        let name = name.clone();
         let path = RelPath::parse(&name)
             .map_err(|e| Error::Source(format!("{}: {e}", source.display())))?;
         if !roots.insert(name.clone()) {

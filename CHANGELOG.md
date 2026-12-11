@@ -26,6 +26,11 @@ project follows [Semantic Versioning](https://semver.org).
   tell it is this phone, unless it is visible. The settings screen marks
   paired devices that are nearby and lists visible ones, looking only while
   it is shown.
+- Android: send from the share sheet: files, photos, links and text, to one
+  or several paired devices at once, even while Allay is off. Paired devices
+  appear as direct share targets; Allay itself asks whom to send to. Progress
+  and the result show in a notification, and a cut send resumes when the same
+  thing is shared again.
 
 ### Changed
 - A device name that differs from another only by characters that reorder
@@ -33,6 +38,8 @@ project follows [Semantic Versioning](https://semver.org).
 - When a sender's connection is cut, "Transfer failed" says so in plain
   words, and tells whether sending again continues, instead of showing the
   TLS library's error.
+- When a paired device cannot be reached, the message asks whether Allay is
+  on there, instead of naming `allay daemon` and `allay receive`.
 
 ### Fixed
 - Android: some phones drop the signal that tells Allay it was updated, so it

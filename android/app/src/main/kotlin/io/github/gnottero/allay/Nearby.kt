@@ -1,6 +1,7 @@
 package io.github.gnottero.allay
 
 import android.content.Context
+import android.os.Build
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.util.Log
@@ -70,9 +71,87 @@ class Announcer(context: Context) {
 }
 
 /**
+ * Looks for `_allay._tcp` announcements, passing each one resolved to [found] and
+ * the name of each one gone to [lost], on the main thread. Returns what stops it.
+ * Nothing is saved: anyone on the network can repeat an announcement with another address.
+ */
+fun look(context: Context, found: (NsdServiceInfo) -> Unit, lost: (String) -> Unit): () -> Unit {
+    val nsd = context.getSystemService(NsdManager::class.java)
+    val executor = context.mainExecutor
+    // Android 13 resolves one service at a time, so they wait their turn.
+    // ponytail: one look per find; a computer that turns visible while the screen
+    // is open shows after reopening. registerServiceInfoCallback (API 34) follows changes.
+    val waiting = ArrayDeque<NsdServiceInfo>()
+    var resolving = false
+    var stopped = false
+
+    fun next() {
+        if (resolving || stopped) return
+        val service = waiting.removeFirstOrNull() ?: return
+        resolving = true
+        @Suppress("DEPRECATION")
+        nsd.resolveService(service, executor, object : NsdManager.ResolveListener {
+            override fun onResolveFailed(info: NsdServiceInfo, code: Int) {
+                resolving = false
+                next()
+            }
+
+            override fun onServiceResolved(info: NsdServiceInfo) {
+                resolving = false
+                if (!stopped) found(info)
+                next()
+            }
+        })
+    }
+
+    val listener = object : NsdManager.DiscoveryListener {
+        override fun onDiscoveryStarted(type: String) {}
+        override fun onDiscoveryStopped(type: String) {}
+        override fun onStartDiscoveryFailed(type: String, code: Int) {
+            Log.w("allay", "cannot look: $code")
+        }
+        override fun onStopDiscoveryFailed(type: String, code: Int) {}
+        override fun onServiceFound(info: NsdServiceInfo) {
+            waiting.add(info)
+            next()
+        }
+
+        override fun onServiceLost(info: NsdServiceInfo) {
+            if (!stopped) lost(info.serviceName)
+        }
+    }
+    val looking = try {
+        nsd.discoverServices(TYPE, NsdManager.PROTOCOL_DNS_SD, null, executor, listener)
+        true
+    } catch (refused: RuntimeException) {
+        // Without the local network permission (Android 17): nothing is found.
+        Log.w("allay", "cannot look: $refused")
+        false
+    }
+    return {
+        stopped = true
+        if (looking) runCatching { nsd.stopServiceDiscovery(listener) }
+    }
+}
+
+/** An announcement's TXT entries, as the core reads them. */
+val NsdServiceInfo.entries: Map<String, String>
+    get() = attributes.mapValues { (_, value) -> value?.decodeToString() ?: "" }
+
+/** Where an announcement says the device is, as `host:port`. */
+val NsdServiceInfo.addresses: List<String>
+    get() {
+        val hosts = if (Build.VERSION.SDK_INT >= 34) hostAddresses else @Suppress("DEPRECATION") listOfNotNull(host)
+        return hosts.map { host ->
+            // A link-local IPv6 address carries its interface, which addresses cannot.
+            val ip = host.hostAddress?.substringBefore('%') ?: ""
+            if (':' in ip) "[$ip]:$port" else "$ip:$port"
+        }
+    }
+
+/**
  * Devices announcing themselves, looked for only while the calling screen is on
- * display, as AirDrop looks only while the share sheet is open. Nothing is saved:
- * anyone on the network can repeat an announcement with another address.
+ * display, as AirDrop looks only while the share sheet is open.
  */
 @Composable
 fun rememberNearby(): List<Seen> {
@@ -80,64 +159,17 @@ fun rememberNearby(): List<Seen> {
     // By the announcement's name, which tells repeats and departures apart.
     var found by remember { mutableStateOf(mapOf<String, Seen>()) }
     LifecycleStartEffect(Unit) {
-        val nsd = context.getSystemService(NsdManager::class.java)
-        val executor = context.mainExecutor
-        // Android 13 resolves one service at a time, so they wait their turn.
-        // ponytail: one look per find; a computer that turns visible while the screen
-        // is open shows after reopening. registerServiceInfoCallback (API 34) follows changes.
-        val waiting = ArrayDeque<NsdServiceInfo>()
-        var resolving = false
-        var stopped = false
-
-        fun next() {
-            if (resolving || stopped) return
-            val service = waiting.removeFirstOrNull() ?: return
-            resolving = true
-            @Suppress("DEPRECATION")
-            nsd.resolveService(service, executor, object : NsdManager.ResolveListener {
-                override fun onResolveFailed(info: NsdServiceInfo, code: Int) {
-                    resolving = false
-                    next()
-                }
-
-                override fun onServiceResolved(info: NsdServiceInfo) {
-                    resolving = false
-                    val entries = info.attributes.mapValues { (_, value) -> value?.decodeToString() ?: "" }
-                    val who = runCatching { seen(context.state, entries) }.getOrNull()
-                    if (who != null && !stopped) found = found + (info.serviceName to who)
-                    next()
-                }
-            })
-        }
-
-        val listener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(type: String) {}
-            override fun onDiscoveryStopped(type: String) {}
-            override fun onStartDiscoveryFailed(type: String, code: Int) {
-                Log.w("allay", "cannot look: $code")
-            }
-            override fun onStopDiscoveryFailed(type: String, code: Int) {}
-            override fun onServiceFound(info: NsdServiceInfo) {
-                waiting.add(info)
-                next()
-            }
-
-            override fun onServiceLost(info: NsdServiceInfo) {
-                found = found - info.serviceName
-            }
-        }
-        val looking = try {
-            nsd.discoverServices(TYPE, NsdManager.PROTOCOL_DNS_SD, null, executor, listener)
-            true
-        } catch (refused: RuntimeException) {
-            // Without the local network permission (Android 17): the list stays empty.
-            Log.w("allay", "cannot look: $refused")
-            false
-        }
+        val stop = look(
+            context,
+            found = { info ->
+                val who = runCatching { seen(context.state, info.entries) }.getOrNull()
+                if (who != null) found = found + (info.serviceName to who)
+            },
+            lost = { name -> found = found - name },
+        )
         onStopOrDispose {
-            stopped = true
+            stop()
             found = emptyMap()
-            if (looking) runCatching { nsd.stopServiceDiscovery(listener) }
         }
     }
     return found.values.toList()

@@ -19,10 +19,26 @@
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
             </intent-filter>
+            <!-- One direct share target per paired device (#63). -->
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity>
+        <!-- The share sheet's target: asks whom to send to, then leaves. -->
+        <activity android:name=".Share" android:exported="true" android:excludeFromRecents="true"
+            android:taskAffinity="" android:label="Allay"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
         </activity>
         <activity android:name=".SwitchOn" android:exported="false" android:excludeFromRecents="true"
             android:taskAffinity="" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <service android:name=".Reachable" android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+        <!-- Runs a send from the share sheet, even while Allay is off. -->
+        <service android:name=".Sending" android:exported="false"
             android:foregroundServiceType="connectedDevice" />
         <service android:name=".Toggle" android:exported="true" android:label="Allay"
             android:icon="@drawable/mark" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">

@@ -1,0 +1,7 @@
+<!-- Direct share targets: Sending.kt publishes one per paired device in this category. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <share-target android:targetClass="io.github.gnottero.allay.Share">
+        <data android:mimeType="*/*" />
+        <category android:name="io.github.gnottero.allay.SHARE" />
+    </share-target>
+</shortcuts>

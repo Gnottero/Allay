@@ -13,6 +13,8 @@ uniffi::setup_scaffolding!();
 
 mod receiver;
 pub use receiver::{Progress, Receiver, Screen, Status};
+mod sender;
+pub use sender::{PhoneSend, Report, SendScreen, Shared};
 
 /// What went wrong, in words fit for the user.
 #[derive(Debug, uniffi::Error, PartialEq, Eq)]
