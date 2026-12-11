@@ -21,7 +21,13 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = true
-            proguardFiles("proguard-rules.pro")
+            // Android's own rules keep what the system reads back by
+            // reflection, such as each Parcelable's CREATOR: without them a
+            // screen restored after its process was killed crashes (#82).
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             // The debug key only so that the APK installs for testing. The
             // real signing key and the release process belong to #65.
             signingConfig = signingConfigs.getByName("debug")

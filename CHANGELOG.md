@@ -37,6 +37,8 @@ project follows [Semantic Versioning](https://semver.org).
 ### Fixed
 - Android: some phones drop the signal that tells Allay it was updated, so it
   stayed off. Opening Allay now turns it back on if it was left on.
+- Android: the settings screen no longer crashes when Android reopens it
+  after closing Allay in the background.
 
 ## [0.1.0] - 2026-12-09
 
