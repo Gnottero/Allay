@@ -41,7 +41,7 @@ fun Context.backOn() {
 }
 
 /** allay_net::DEFAULT_PORT, the port computers try. */
-private const val PORT: UShort = 47657u
+internal const val PORT: UShort = 47657u
 
 /** While this service runs, the phone is reachable: the core listens and receives into Download. */
 class Reachable : Service() {
@@ -61,6 +61,12 @@ class Reachable : Service() {
 
     /** Whether unpaired devices may ask, as the notification last said. */
     private var visible = false
+
+    /** The phone on the network, while the core runs. */
+    private val announcer by lazy { Announcer(this) }
+
+    /** Set once this service is stopped, for calls still on their way from the core. */
+    private var gone = false
 
     override fun onBind(intent: Intent?) = null
 
@@ -112,6 +118,8 @@ class Reachable : Service() {
                     getSystemService(NotificationManager::class.java).notify(1, onNotice())
                 }
             },
+            // From the core's thread. Not after the service is gone: it took the announcement back.
+            onAnnounce = { entries -> mainExecutor.execute { if (!gone) announcer.announce(entries) } },
             onStopped = { reason ->
                 Log.w("allay", "the service stopped: $reason")
                 mainExecutor.execute { stopSelf() }
@@ -132,6 +140,8 @@ class Reachable : Service() {
         receiver?.stop()
         receiver = null
         running = false
+        gone = true
+        announcer.stop()
         TileService.requestListeningState(this, ComponentName(this, Toggle::class.java))
         super.onDestroy()
     }

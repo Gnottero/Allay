@@ -33,7 +33,10 @@ private const val TOLD = 3000
 class Notices(
     private val context: Context,
     private val downloads: String,
-    private val onStatus: (Status) -> Unit, private val onStopped: (String) -> Unit) : Screen {
+    private val onStatus: (Status) -> Unit,
+    private val onAnnounce: (Map<String, String>) -> Unit,
+    private val onStopped: (String) -> Unit,
+) : Screen {
     companion object {
         /** What the settings screen shows of a pairing started from a computer. */
         val asked = MutableStateFlow<Asked?>(null)
@@ -144,6 +147,8 @@ class Notices(
     }
 
     override fun stopped(reason: String) = onStopped(reason)
+
+    override fun announce(properties: Map<String, String>) = onAnnounce(properties)
 }
 
 /** Buttons on Allay's notifications. */

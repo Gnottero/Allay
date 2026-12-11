@@ -127,6 +127,8 @@ private fun Screen() {
     var step by remember { mutableStateOf<Step?>(null) }
     var chosen by remember { mutableStateOf<PairedDevice?>(null) }
     val asked by Notices.asked.collectAsState()
+    // Looked for only while this screen is shown.
+    val nearby = rememberNearby()
 
     fun reload() = scope.launch {
         try {
@@ -168,7 +170,7 @@ private fun Screen() {
         step = Step.Finishing
         act {
             try {
-                "Paired with ${pairing.finish(yes)}"
+                "Paired with ${pairing.finish(yes)}".also { Reachable.receiver?.reload() }
             } finally {
                 pairing.close()
             }
@@ -247,11 +249,20 @@ private fun Screen() {
                 if (devices.isEmpty()) Text("None yet")
             }
             items(devices) { device ->
+                val here = nearby.any { it.paired && it.fingerprint == device.fingerprint }
                 ListItem(
                     { Text(device.name) },
                     Modifier.clickable { chosen = device },
-                    supportingContent = { Text(device.fingerprint.take(16)) },
+                    supportingContent = { Text(device.fingerprint.take(16) + if (here) " · nearby" else "") },
                 )
+            }
+            val strangers = nearby.filter { !it.paired }
+            if (strangers.isNotEmpty()) {
+                item { Heading("Visible nearby, not paired") }
+                // A name and fingerprint anyone could claim: compare it when pairing.
+                items(strangers) { seen ->
+                    ListItem({ Text(seen.name) }, supportingContent = { Text("claims ${seen.fingerprint.take(16)}") })
+                }
             }
             item {
                 Heading("History")
@@ -305,7 +316,12 @@ private fun Screen() {
                     OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
                     TextButton({
                         chosen = null
-                        act { forgetDevice(context.state, device.fingerprint); "Removed ${device.name}" }
+                        act {
+                            forgetDevice(context.state, device.fingerprint)
+                            // So that it no longer recognises this phone on the network.
+                            Reachable.receiver?.reload()
+                            "Removed ${device.name}"
+                        }
                     }) { Text("Remove this device") }
                 }
             },
