@@ -29,6 +29,10 @@ project follows [Semantic Versioning](https://semver.org).
   words, and tells whether sending again continues, instead of showing the
   TLS library's error.
 
+### Fixed
+- Android: some phones drop the signal that tells Allay it was updated, so it
+  stayed off. Opening Allay now turns it back on if it was left on.
+
 ## [0.1.0] - 2026-12-09
 
 The first version: Linux to Linux.

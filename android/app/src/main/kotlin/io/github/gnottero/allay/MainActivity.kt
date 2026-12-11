@@ -86,6 +86,13 @@ class MainActivity : ComponentActivity() {
             mainExecutor,
         ) {}
     }
+
+    // The installer's "Open" after an update lands here, so Allay comes back on
+    // even when the phone dropped the update broadcast. A foreground start is allowed.
+    override fun onResume() {
+        super.onResume()
+        backOn()
+    }
 }
 
 /** Not filesDir: that one goes into cloud backups, and the key of this device

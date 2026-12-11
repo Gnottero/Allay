@@ -21,7 +21,7 @@ import uniffi.allay_ffi.Receiver
 
 // How Allay stays reachable: docs/decisions/0010-android-reachability.md.
 
-/** Whether the user wants Allay on. Read only at boot: what is running now is [Reachable.running]. */
+/** Whether the user wants Allay on. Read only by [backOn]: what is running now is [Reachable.running]. */
 private fun Context.wanted() = getSharedPreferences("allay", Context.MODE_PRIVATE)
 
 /** Turns Allay on or off and remembers the choice for the next boot. */
@@ -29,6 +29,15 @@ fun Context.turn(on: Boolean) {
     val service = Intent(this, Reachable::class.java)
     if (on) startForegroundService(service) else stopService(service)
     wanted().edit().putBoolean("on", on).apply()
+}
+
+/**
+ * Turns Allay back on if the user left it on but it is not running: after a
+ * reboot, an update, or a force-stop. Some phones drop the update broadcast (#77),
+ * so the settings screen calls this too.
+ */
+fun Context.backOn() {
+    if (wanted().getBoolean("on", false) && !Reachable.running) turn(true)
 }
 
 /** allay_net::DEFAULT_PORT, the port computers try. */
@@ -174,9 +183,8 @@ class SwitchOn : Activity() {
 /** Turns Allay back on after a reboot, or after an update, if the user left it on. */
 class Boot : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (!context.wanted().getBoolean("on", false)) return
         try {
-            context.turn(true)
+            context.backOn()
         } catch (refused: IllegalStateException) {
             // Android may refuse a start from the background; the tile still works.
             android.util.Log.w("allay", "not turned back on: $refused")
