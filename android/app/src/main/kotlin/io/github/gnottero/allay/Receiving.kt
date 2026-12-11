@@ -23,11 +23,22 @@ sealed interface Asked {
     data class Ended(val words: String) : Asked
 }
 
-// Notification numbers: 1 is "Allay is on" (Reachable), the rest below.
+// Notification numbers: 1 is "Allay is on" (Reachable), 3 is "Sending" (Sending.kt),
+// the rest below.
 private const val PROGRESS = 2
 private const val ASK = 1000
 private const val TEXT = 2000
 private const val TOLD = 3000
+
+/** Allay's notification channels. A peer's words go only in bodies; titles are ours. */
+internal fun Context.channels() = getSystemService(NotificationManager::class.java).createNotificationChannels(
+    listOf(
+        NotificationChannel("ask", "Requests from unpaired devices", NotificationManager.IMPORTANCE_HIGH),
+        NotificationChannel("progress", "Transfers", NotificationManager.IMPORTANCE_LOW),
+        NotificationChannel("text", "Received text", NotificationManager.IMPORTANCE_HIGH),
+        NotificationChannel("told", "Results", NotificationManager.IMPORTANCE_DEFAULT),
+    ),
+)
 
 /** The core's screen on the phone: notifications, and pairing for the settings screen. */
 class Notices(
@@ -46,15 +57,7 @@ class Notices(
     private var told = 0
 
     init {
-        // A peer's words go only in bodies; titles are ours.
-        manager.createNotificationChannels(
-            listOf(
-                NotificationChannel("ask", "Requests from unpaired devices", NotificationManager.IMPORTANCE_HIGH),
-                NotificationChannel("progress", "Transfers", NotificationManager.IMPORTANCE_LOW),
-                NotificationChannel("text", "Received text", NotificationManager.IMPORTANCE_HIGH),
-                NotificationChannel("told", "Results", NotificationManager.IMPORTANCE_DEFAULT),
-            ),
-        )
+        context.channels()
     }
 
     private fun note(channel: String, title: String, body: String) = Notification.Builder(context, channel)

@@ -72,12 +72,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Android 17 draws under the system bars anyway; do the same everywhere.
         enableEdgeToEdge()
-        setContent {
-            val dark = isSystemInDarkTheme()
-            MaterialTheme(if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)) {
-                Screen()
-            }
-        }
+        setContent { AllayTheme { Screen() } }
         // Without it the "Allay is on" notification stays hidden. Asks only once.
         requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
         // Android shows nothing if the tile is already there.
@@ -93,6 +88,14 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         backOn()
     }
+}
+
+/** The phone's own colours, light or dark. */
+@Composable
+internal fun AllayTheme(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val dark = isSystemInDarkTheme()
+    MaterialTheme(if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context), content = content)
 }
 
 /** Not filesDir: that one goes into cloud backups, and the key of this device
@@ -136,6 +139,7 @@ private fun Screen() {
                 me = "Allay core ${coreVersion()}\nThis phone: " +
                     deviceFingerprint(context.state, context.phoneName).take(16)
                 devices = devices(context.state)
+                context.shareTargets(devices)
                 entries = history(context.state)
             }
         } catch (error: Exception) {

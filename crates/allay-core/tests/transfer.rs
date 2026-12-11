@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 use allay_core::{
-    Error, Incoming, Request, receive_request, remove_stale_partials, scan, send, send_text,
+    Error, Incoming, Request, receive_request, remove_stale_partials, scan, scan_named, send,
+    send_text,
 };
 use allay_proto::{Fingerprint, FrameKind, Message, Offer, header};
 use tempfile::TempDir;
@@ -93,6 +94,31 @@ fn folder_arrives_identical() {
     assert_eq!(tree(dest.path()), tree(source.path()));
     let copied = fs::metadata(dest.path().join("project/a/0.txt")).unwrap();
     assert_eq!(copied.modified().unwrap(), when);
+}
+
+#[test]
+fn sends_under_the_given_name() {
+    use std::os::fd::AsRawFd;
+    let (source, dest) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let file = source.path().join("41");
+    fs::write(&file, "photo").unwrap();
+    // As an Android app reads a shared file: through its descriptor.
+    let open = fs::File::open(&file).unwrap();
+    let fd = PathBuf::from(format!("/proc/self/fd/{}", open.as_raw_fd()));
+    let manifest = scan_named(&[(fd, "beach.jpg".into())]).unwrap();
+    assert_eq!(manifest.names(), ["beach.jpg"]);
+    run(async {
+        let (near, far) = duplex(64 * 1024);
+        let receiver = async {
+            let incoming = offer_from(far).await?;
+            incoming.accept(dest.path(), Vec::new(), None, |_| {}).await
+        };
+        let (sent, received) =
+            tokio::join!(send(near, "test", &manifest, Vec::new(), |_| {}), receiver);
+        sent.unwrap();
+        received.unwrap();
+    });
+    assert_eq!(fs::read(dest.path().join("beach.jpg")).unwrap(), b"photo");
 }
 
 #[test]

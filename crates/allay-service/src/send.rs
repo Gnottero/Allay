@@ -321,12 +321,8 @@ async fn reach_device(
     let identity = Arc::clone(&local.identity);
     let connected = connect_first(candidates, identity, device.fingerprint()).await;
 
-    let (connection, address) = connected.map_err(|e| {
-        format!(
-            "cannot reach {}: {e}. Is `allay daemon` or `allay receive` running there?",
-            device.name
-        )
-    })?;
+    let (connection, address) =
+        connected.map_err(|e| format!("cannot reach {}: {e}. Is Allay on there?", device.name))?;
     let label = device.name.clone();
     Ok(Target {
         connection,
