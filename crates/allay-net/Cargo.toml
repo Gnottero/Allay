@@ -15,7 +15,7 @@ workspace = true
 allay-proto = { path = "../allay-proto" }
 # Default features would add TLS 1.2 and PEM support.
 aws-lc-rs = "1"
-if-addrs = "0.15"
+if-addrs = "0.16"
 mdns-sd = { version = "0.22", default-features = false, features = ["async"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
